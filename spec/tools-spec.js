@@ -48,6 +48,129 @@ describe("lumine-mcp builtin tools", () => {
       expect((await run("SaveFile", { path: "sample.js" })).saved).toBe(true);
     });
 
+    it("resolves relative paths in project order without enumerating editors", async () => {
+      const preferred = path.join(directory, "preferred");
+      fs.mkdirSync(preferred);
+      const other = path.join(preferred, "sample.js");
+      fs.writeFileSync(other, "preferred");
+      await lumine.workspace.open(other);
+      lumine.project.setPaths([preferred, directory]);
+      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+      expect((await run("ReadText", { path: "sample.js" })).path).toBe(other);
+      expect(await run("ReadText", { path: "not-open.js" })).toBeNull();
+      expect(scan).not.toHaveBeenCalled();
+    });
+
+    it("writes at the active split's cursor and respects cancelled or refused edits", async () => {
+      const original = lumine.workspace.getActiveTextEditor();
+      const split = original.copy();
+      lumine.workspace.paneForItem(original).splitRight({ items: [split] });
+      original.setCursorBufferPosition([0, 0]);
+      split.setCursorBufferPosition([1, 0]);
+      const args = { path: filePath, text: "inserted " };
+      expect(await run("WriteText", args)).toEqual({ written: true, path: filePath });
+      expect(original.lineTextForBufferRow(1)).toBe("inserted two");
+      spyOn(split, "insertText").and.resolveTo(false);
+      expect(await run("WriteText", args)).toEqual({ written: false });
+      split.setReadOnly(true);
+      expect(await run("WriteText", { ...args, start: { row: 0, column: 0 } })).toEqual({
+        written: false,
+      });
+      expect(original.lineTextForBufferRow(0)).toBe("one");
+    });
+
+    it("keeps the active window's matching tab through a focus change while closing", async () => {
+      const workspace = lumine.workspace;
+      jasmine.attachToDOM(workspace.getElement());
+      const original = workspace.getActiveTextEditor();
+      const main = workspace.paneForItem(original);
+      const extra = await workspace.openEditorWindow({ show: false });
+      const split = original.copy();
+      const listener = workspace.onWillDestroyPaneItem(async ({ item }) => {
+        if (item !== split) return;
+        await Promise.resolve();
+        main.activate();
+      });
+      try {
+        const pane = extra.getEditorContainer().getActivePane();
+        pane.activateItem(split, { activatePane: true });
+        pane.activateItem(workspace.buildTextEditor(), { activatePane: true });
+        expect(await run("CloseFile", { path: filePath })).toEqual({
+          closed: true,
+          path: filePath,
+        });
+        expect(split.isDestroyed()).toBe(true);
+        expect(workspace.getActiveTextEditor()).toBe(original);
+      } finally {
+        listener.dispose();
+        await workspace.discardEditorWindows();
+      }
+    });
+
+    it("preserves a tab repointed by an awaited close listener", async () => {
+      const editor = lumine.workspace.getActiveTextEditor();
+      const renamed = path.join(directory, "renamed.js");
+      const listener = lumine.workspace.onWillDestroyPaneItem(async ({ item }) => {
+        if (item !== editor) return;
+        await Promise.resolve();
+        editor.getBuffer().setPath(renamed);
+      });
+      try {
+        expect(await run("CloseFile", { path: filePath })).toEqual({ closed: false });
+        expect(editor.isDestroyed()).toBe(false);
+        expect((await run("ReadText", { path: renamed })).path).toBe(renamed);
+      } finally {
+        listener.dispose();
+      }
+    });
+
+    it("stops before closing when a save observer moves the file away and back", async () => {
+      const editor = lumine.workspace.getActiveTextEditor();
+      const close = spyOn(lumine.workspace.paneForItem(editor), "destroyItem").and.callThrough();
+      const buffer = editor.getBuffer();
+      editor.setText("saved\n");
+      const listener = buffer.onDidSave(() => {
+        buffer.setPath(path.join(directory, "temporary.js"));
+        buffer.setPath(filePath);
+      });
+      try {
+        expect(await run("CloseFile", { path: filePath, save: true })).toEqual({ closed: false });
+        expect(close).not.toHaveBeenCalled();
+        expect(editor.getFileState()).toBe("unmodified");
+        expect(editor.getPath()).toBe(filePath);
+      } finally {
+        listener.dispose();
+      }
+    });
+
+    it("keeps a tab after an awaited listener moves its path away and back", async () => {
+      const editor = lumine.workspace.getActiveTextEditor();
+      const listener = lumine.workspace.onWillDestroyPaneItem(async ({ item }) => {
+        if (item !== editor) return;
+        await Promise.resolve();
+        editor.getBuffer().setPath(path.join(directory, "temporary.js"));
+        editor.getBuffer().setPath(filePath);
+      });
+      try {
+        expect(await run("CloseFile", { path: filePath })).toEqual({ closed: false });
+        expect(editor.isDestroyed()).toBe(false);
+        expect(editor.getPath()).toBe(filePath);
+      } finally {
+        listener.dispose();
+      }
+    });
+
+    it("closes an untitled tab after its first successful Save As", async () => {
+      const editor = await lumine.workspace.open();
+      editor.setText("saved\n");
+      const destination = path.join(directory, "accepted.js");
+      const window = lumine.workspace.paneForItem(editor).getContainer().getWindow();
+      spyOn(window, "showSaveDialog").and.resolveTo({ filePath: destination });
+      expect(await run("CloseFile", { save: true })).toEqual({ closed: true, path: destination });
+      expect(editor.isDestroyed()).toBe(true);
+      expect(fs.readFileSync(destination, "utf8")).toBe("saved\n");
+    });
+
     it("says so plainly when nothing matches", async () => {
       const answer = await run("SaveFile", { path: path.join(directory, "absent.js") });
       expect(answer).toEqual({ saved: false });
