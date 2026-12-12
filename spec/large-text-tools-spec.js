@@ -77,10 +77,17 @@ describe("MCP bounded text tools", () => {
     expect(editor.getBuffer().getTextSnapshot().equals(source)).toBe(true);
   });
 
+  it("rejects excess selection metadata before copying ranges", () => {
+    spyOn(editor, "getCursorCount").and.returnValue(2001);
+    const ranges = spyOn(editor, "getSelectedBufferRanges").and.callThrough();
+    expect(() => tools.GetSelections.execute({ includeText: false })).toThrowError(/2,000/);
+    expect(ranges).not.toHaveBeenCalled();
+  });
+
   it("returns huge selection metadata without reading selection text", () => {
     const source = hugeSource();
     editor.selectAll();
-    const selected = spyOn(editor.getLastSelection(), "getText").and.throwError(
+    const selected = spyOn(editor.getBuffer(), "getTextInRange").and.throwError(
       "Selection text read",
     );
     try {
