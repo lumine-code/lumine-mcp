@@ -19,7 +19,9 @@ describe("MCP client registration with a multiline TOML array", () => {
       spyOn(lumine.shell, method).and.resolveTo();
     spyOn(lumine.application, "openWindow").and.resolveTo();
     lumine.config.set("lumine-mcp.autoStart", false);
-    await lumine.packages.activatePackage("language-toml");
+    await (
+      await lumine.packages.activatePackage("language-toml")
+    ).resourceLoadPromise;
     main = (await lumine.packages.activatePackage("lumine-mcp")).mainModule;
     root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-toml-native-"));
     const home = path.join(root, "codex");
@@ -49,9 +51,13 @@ describe("MCP client registration with a multiline TOML array", () => {
         if (command !== "codex" || args.join(" ") !== "mcp get lumine --json")
           throw new Error(`Unexpected client operation: ${command} ${args.join(" ")}`);
         const contents = fs.readFileSync(configPath, "utf8");
-        const editor = await lumine.workspace.open(configPath);
+        // Like the CLI, parsing must finish without leaving file I/O in flight.
+        // Use the real TOML grammar on the exact bytes that were read above.
+        const editor = lumine.workspace.buildTextEditor();
         try {
-          await editor.getBuffer().getLanguageMode().ready;
+          editor.setText(contents);
+          expect(lumine.grammars.assignLanguageMode(editor, "source.toml")).toBe(true);
+          expect(await editor.whenGrammarSettled()).toBe(true);
           expect(editor.getGrammar().scopeName).toBe("source.toml");
           if (editor.getBuffer().getLanguageMode().tree.rootNode.hasError) {
             invalidSnapshots.push(contents);
@@ -70,7 +76,6 @@ describe("MCP client registration with a multiline TOML array", () => {
           };
         } finally {
           editor.destroy();
-          await lumine.fileWatchClient.settlePendingTeardown();
         }
       },
     });
@@ -106,7 +111,7 @@ describe("MCP client registration with a multiline TOML array", () => {
     expect(registrar.register).toHaveBeenCalledTimes(1);
     const result = await registrar.register.calls.mostRecent().returnValue;
     expect(invalidSnapshots).toEqual([]);
-    expect(result).toBe(true);
+    expect(result).withContext(JSON.stringify(registrar.notify.error.calls.allArgs())).toBe(true);
     expect(registrar.notify.error).not.toHaveBeenCalled();
     const current = fs.readFileSync(configPath, "utf8");
     expect(current.startsWith(prefix)).toBe(true);
