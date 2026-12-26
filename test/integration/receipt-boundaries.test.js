@@ -46,11 +46,6 @@ describe("MCP native operation receipts and transport", () => {
       retryDelay: 50,
     });
   });
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((done) => (resolve = done));
-    return { promise, resolve };
-  };
   async function start() {
     bridge ??= await bridgeApi.startBridge({ port: 0 });
   }
@@ -85,7 +80,7 @@ describe("MCP native operation receipts and transport", () => {
 
   it("waits for Core close listeners and reports a prevented close", async () => {
     const editor = await lumine.workspace.open(file);
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     leases.push(
       lumine.workspace.onWillDestroyPaneItem((event) => {
         if (event.item !== editor) return;
