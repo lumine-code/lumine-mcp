@@ -1,7 +1,9 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { executeTool } = require("../lib/tools");
+const { executeTool } = require("../../lib/tools");
 
 describe("lumine-mcp builtin tools", () => {
   let directory, filePath;
@@ -33,55 +35,55 @@ describe("lumine-mcp builtin tools", () => {
     // what the editor holds used to answer "no such editor" without a word.
     it("matches a path spelled differently from the way the editor holds it", async () => {
       const awkward = path.join(directory, ".", "sample.js").replace(/\\/g, "/");
-      expect(await run("SaveFile", { path: awkward })).toEqual({ saved: true, path: filePath });
+      assert.deepEqual(await run("SaveFile", { path: awkward }), { saved: true, path: filePath });
     });
 
     if (process.platform === "win32") {
       it("matches case-insensitively on Windows, as the filesystem does", async () => {
         const shouted = filePath.toUpperCase();
-        expect((await run("SaveFile", { path: shouted })).saved).toBe(true);
+        assert.equal((await run("SaveFile", { path: shouted })).saved, true);
       });
     }
 
     it("matches a path relative to a project root", async () => {
       lumine.project.setPaths([directory]);
-      expect((await run("SaveFile", { path: "sample.js" })).saved).toBe(true);
+      assert.equal((await run("SaveFile", { path: "sample.js" })).saved, true);
     });
 
-    it("resolves relative paths in project order without enumerating editors", async () => {
+    it("resolves relative paths in project order without enumerating editors", async (t) => {
       const preferred = path.join(directory, "preferred");
       fs.mkdirSync(preferred);
       const other = path.join(preferred, "sample.js");
       fs.writeFileSync(other, "preferred");
       await lumine.workspace.open(other);
       lumine.project.setPaths([preferred, directory]);
-      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
-      expect((await run("ReadText", { path: "sample.js" })).path).toBe(other);
-      expect(await run("ReadText", { path: "not-open.js" })).toBeNull();
-      expect(scan).not.toHaveBeenCalled();
+      const scan = t.mock.method(lumine.workspace, "getTextEditors");
+      assert.equal((await run("ReadText", { path: "sample.js" })).path, other);
+      assert.equal(await run("ReadText", { path: "not-open.js" }), null);
+      assert.equal(scan.mock.callCount(), 0);
     });
 
-    it("writes at the active split's cursor and respects cancelled or refused edits", async () => {
+    it("writes at the active split's cursor and respects cancelled or refused edits", async (t) => {
       const original = lumine.workspace.getActiveTextEditor();
       const split = original.copy();
       lumine.workspace.paneForItem(original).splitRight({ items: [split] });
       original.setCursorBufferPosition([0, 0]);
       split.setCursorBufferPosition([1, 0]);
       const args = { path: filePath, text: "inserted " };
-      expect(await run("WriteText", args)).toEqual({ written: true, path: filePath });
-      expect(original.lineTextForBufferRow(1)).toBe("inserted two");
-      spyOn(split, "insertText").and.resolveTo(false);
-      expect(await run("WriteText", args)).toEqual({ written: false });
+      assert.deepEqual(await run("WriteText", args), { written: true, path: filePath });
+      assert.equal(original.lineTextForBufferRow(1), "inserted two");
+      t.mock.method(split, "insertText", async () => false);
+      assert.deepEqual(await run("WriteText", args), { written: false });
       split.setReadOnly(true);
-      expect(await run("WriteText", { ...args, start: { row: 0, column: 0 } })).toEqual({
+      assert.deepEqual(await run("WriteText", { ...args, start: { row: 0, column: 0 } }), {
         written: false,
       });
-      expect(original.lineTextForBufferRow(0)).toBe("one");
+      assert.equal(original.lineTextForBufferRow(0), "one");
     });
 
     it("keeps the active window's matching tab through a focus change while closing", async () => {
       const workspace = lumine.workspace;
-      jasmine.attachToDOM(workspace.getElement());
+      globalThis.attachToDOM(workspace.getElement());
       const original = workspace.getActiveTextEditor();
       const main = workspace.paneForItem(original);
       const extra = await workspace.openEditorWindow({ show: false });
@@ -95,12 +97,12 @@ describe("lumine-mcp builtin tools", () => {
         const pane = extra.getEditorContainer().getActivePane();
         pane.activateItem(split, { activatePane: true });
         pane.activateItem(workspace.buildTextEditor(), { activatePane: true });
-        expect(await run("CloseFile", { path: filePath })).toEqual({
+        assert.deepEqual(await run("CloseFile", { path: filePath }), {
           closed: true,
           path: filePath,
         });
-        expect(split.isDestroyed()).toBe(true);
-        expect(workspace.getActiveTextEditor()).toBe(original);
+        assert.equal(split.isDestroyed(), true);
+        assert.equal(workspace.getActiveTextEditor(), original);
       } finally {
         listener.dispose();
         await workspace.discardEditorWindows();
@@ -116,17 +118,17 @@ describe("lumine-mcp builtin tools", () => {
         editor.getBuffer().setPath(renamed);
       });
       try {
-        expect(await run("CloseFile", { path: filePath })).toEqual({ closed: false });
-        expect(editor.isDestroyed()).toBe(false);
-        expect((await run("ReadText", { path: renamed })).path).toBe(renamed);
+        assert.deepEqual(await run("CloseFile", { path: filePath }), { closed: false });
+        assert.equal(editor.isDestroyed(), false);
+        assert.equal((await run("ReadText", { path: renamed })).path, renamed);
       } finally {
         listener.dispose();
       }
     });
 
-    it("stops before closing when a save observer moves the file away and back", async () => {
+    it("stops before closing when a save observer moves the file away and back", async (t) => {
       const editor = lumine.workspace.getActiveTextEditor();
-      const close = spyOn(lumine.workspace.paneForItem(editor), "destroyItem").and.callThrough();
+      const close = t.mock.method(lumine.workspace.paneForItem(editor), "destroyItem");
       const buffer = editor.getBuffer();
       editor.setText("saved\n");
       const listener = buffer.onDidSave(() => {
@@ -134,10 +136,10 @@ describe("lumine-mcp builtin tools", () => {
         buffer.setPath(filePath);
       });
       try {
-        expect(await run("CloseFile", { path: filePath, save: true })).toEqual({ closed: false });
-        expect(close).not.toHaveBeenCalled();
-        expect(editor.getFileState()).toBe("unmodified");
-        expect(editor.getPath()).toBe(filePath);
+        assert.deepEqual(await run("CloseFile", { path: filePath, save: true }), { closed: false });
+        assert.equal(close.mock.callCount(), 0);
+        assert.equal(editor.getFileState(), "unmodified");
+        assert.equal(editor.getPath(), filePath);
       } finally {
         listener.dispose();
       }
@@ -152,35 +154,41 @@ describe("lumine-mcp builtin tools", () => {
         editor.getBuffer().setPath(filePath);
       });
       try {
-        expect(await run("CloseFile", { path: filePath })).toEqual({ closed: false });
-        expect(editor.isDestroyed()).toBe(false);
-        expect(editor.getPath()).toBe(filePath);
+        assert.deepEqual(await run("CloseFile", { path: filePath }), { closed: false });
+        assert.equal(editor.isDestroyed(), false);
+        assert.equal(editor.getPath(), filePath);
       } finally {
         listener.dispose();
       }
     });
 
-    it("closes an untitled tab after its first successful Save As", async () => {
+    it("closes an untitled tab after its first successful Save As", async (t) => {
       const editor = await lumine.workspace.open();
       editor.setText("saved\n");
       const destination = path.join(directory, "accepted.js");
       const window = lumine.workspace.paneForItem(editor).getContainer().getWindow();
-      spyOn(window, "showSaveDialog").and.resolveTo({ filePath: destination });
-      expect(await run("CloseFile", { save: true })).toEqual({ closed: true, path: destination });
-      expect(editor.isDestroyed()).toBe(true);
-      expect(fs.readFileSync(destination, "utf8")).toBe("saved\n");
+      t.mock.method(
+        window,
+        "showSaveDialog",
+        ((value) => () => {
+          return Promise.resolve(value);
+        })({ filePath: destination }),
+      );
+      assert.deepEqual(await run("CloseFile", { save: true }), { closed: true, path: destination });
+      assert.equal(editor.isDestroyed(), true);
+      assert.equal(fs.readFileSync(destination, "utf8"), "saved\n");
     });
 
     it("says so plainly when nothing matches", async () => {
       const answer = await run("SaveFile", { path: path.join(directory, "absent.js") });
-      expect(answer).toEqual({ saved: false });
+      assert.deepEqual(answer, { saved: false });
     });
 
     it("closes the editor a path names", async () => {
       lumine.config.set("lumine-mcp.toolList", []);
       const answer = await run("CloseFile", { path: filePath.replace(/\\/g, "/") });
-      expect(answer.closed).toBe(true);
-      expect(lumine.workspace.getTextEditors().length).toBe(0);
+      assert.equal(answer.closed, true);
+      assert.ok(lumine.workspace.getTextEditors().length === 0);
     });
   });
 
@@ -203,18 +211,18 @@ describe("lumine-mcp builtin tools", () => {
 
     it("reads a modified buffer the user is not looking at", async () => {
       const answer = await run("ReadText", { path: otherPath });
-      expect(answer.content).toBe("in the buffer\n");
-      expect(answer.fileState).toBe("modified");
-      expect(answer.path).toBe(otherPath);
-      expect(fs.readFileSync(otherPath, "utf8")).toBe("on disk\n");
+      assert.equal(answer.content, "in the buffer\n");
+      assert.equal(answer.fileState, "modified");
+      assert.equal(answer.path, otherPath);
+      assert.equal(fs.readFileSync(otherPath, "utf8"), "on disk\n");
     });
 
     it("still reads the active editor when given no path", async () => {
-      expect((await run("ReadText")).path).toBe(filePath);
+      assert.equal((await run("ReadText")).path, filePath);
     });
 
     it("reports a buffer that matches its file as unmodified", async () => {
-      expect((await run("ReadText", { path: filePath })).fileState).toBe("unmodified");
+      assert.equal((await run("ReadText", { path: filePath })).fileState, "unmodified");
     });
 
     it("writes into a buffer the user is not looking at", async () => {
@@ -224,17 +232,17 @@ describe("lumine-mcp builtin tools", () => {
         start: { row: 0, column: 0 },
         end: { row: 0, column: 13 },
       });
-      expect(answer.written).toBe(true);
-      expect(answer.oldText).toBe("in the buffer");
-      expect(other.getText()).toBe("written\n\n");
+      assert.equal(answer.written, true);
+      assert.equal(answer.oldText, "in the buffer");
+      assert.equal(other.getText(), "written\n\n");
       // Left unsaved, for the user to look at before it reaches disk.
-      expect(fs.readFileSync(otherPath, "utf8")).toBe("on disk\n");
+      assert.equal(fs.readFileSync(otherPath, "utf8"), "on disk\n");
     });
 
     it("says so plainly when the path names no open editor", async () => {
       const absent = { path: path.join(directory, "closed.js"), text: "x" };
-      expect(await run("ReadText", { path: absent.path })).toBeNull();
-      expect(await run("WriteText", absent)).toEqual({ written: false });
+      assert.equal(await run("ReadText", { path: absent.path }), null);
+      assert.deepEqual(await run("WriteText", absent), { written: false });
     });
 
     // GetOpenEditors is where a caller learns it must not read from disk.
@@ -242,7 +250,10 @@ describe("lumine-mcp builtin tools", () => {
       const dirty = (await run("GetOpenEditors")).filter(
         (editor) => editor.fileState !== "unmodified",
       );
-      expect(dirty.map((editor) => editor.path)).toEqual([otherPath]);
+      assert.deepEqual(
+        dirty.map((editor) => editor.path),
+        [otherPath],
+      );
     });
   });
 
@@ -260,36 +271,36 @@ describe("lumine-mcp builtin tools", () => {
         await run("ReadText"),
       ];
       for (const answer of shapes) {
-        expect(typeof answer.range.start.row).toBe("number");
-        expect(typeof answer.range.start.column).toBe("number");
-        expect(typeof answer.range.end.row).toBe("number");
-        expect(typeof answer.range.end.column).toBe("number");
+        assert.equal(typeof answer.range.start.row, "number");
+        assert.equal(typeof answer.range.start.column, "number");
+        assert.equal(typeof answer.range.end.row, "number");
+        assert.equal(typeof answer.range.end.column, "number");
       }
     });
 
     it("pages through a file and says when there is more", async () => {
       const first = await run("ReadText", { offset: 0, limit: 2 });
-      expect(first.content).toBe("one\ntwo");
-      expect(first.hasMore).toBe(true);
+      assert.equal(first.content, "one\ntwo");
+      assert.equal(first.hasMore, true);
 
       const last = await run("ReadText", { offset: 4, limit: 2 });
-      expect(last.content).toBe("five\n");
-      expect(last.hasMore).toBe(false);
+      assert.equal(last.content, "five\n");
+      assert.equal(last.hasMore, false);
     });
 
     // Both used to build a range whose end came before its start, which the
     // buffer read backwards and answered with lines nobody asked for.
     it("answers an offset past the end without reading backwards", async () => {
       const answer = await run("ReadText", { offset: 500, limit: 10 });
-      expect(answer.range.start.row).toBeLessThan(answer.totalLines);
-      expect(answer.range.end.row).toBeGreaterThanOrEqual(answer.range.start.row);
-      expect(answer.hasMore).toBe(false);
+      assert.ok(answer.range.start.row < answer.totalLines);
+      assert.ok(answer.range.end.row >= answer.range.start.row);
+      assert.equal(answer.hasMore, false);
     });
 
     it("reads nothing for a limit of nothing", async () => {
       const answer = await run("ReadText", { offset: 0, limit: 0 });
-      expect(answer.content).toBe("");
-      expect(answer.hasMore).toBe(true);
+      assert.equal(answer.content, "");
+      assert.equal(answer.hasMore, true);
     });
   });
 
@@ -301,61 +312,61 @@ describe("lumine-mcp builtin tools", () => {
     // The description promised this check and there never was one: any string
     // at all was answered with {added: true}.
     it("refuses a path that is not a directory", async () => {
-      expect(await run("AddProjectPath", { path: filePath })).toEqual({
+      assert.deepEqual(await run("AddProjectPath", { path: filePath }), {
         added: false,
         error: "not_a_directory",
         path: filePath,
       });
-      expect(await run("AddProjectPath", { path: path.join(directory, "nowhere") })).toEqual({
+      assert.deepEqual(await run("AddProjectPath", { path: path.join(directory, "nowhere") }), {
         added: false,
         error: "not_a_directory",
         path: path.join(directory, "nowhere"),
       });
-      expect(lumine.project.getPaths()).toEqual([]);
+      assert.deepEqual(lumine.project.getPaths(), []);
     });
 
     it("adds a directory once", async () => {
-      expect(await run("AddProjectPath", { path: directory })).toEqual({
+      assert.deepEqual(await run("AddProjectPath", { path: directory }), {
         added: true,
         path: directory,
       });
-      expect(await run("AddProjectPath", { path: directory })).toEqual({
+      assert.deepEqual(await run("AddProjectPath", { path: directory }), {
         added: false,
         error: "already_a_project_root",
         path: directory,
       });
-      expect(lumine.project.getPaths()).toEqual([directory]);
+      assert.deepEqual(lumine.project.getPaths(), [directory]);
     });
 
     it("removes a root spelled differently from the way it was added", async () => {
       lumine.config.set("lumine-mcp.toolList", []);
       lumine.project.setPaths([directory]);
       const awkward = path.join(directory, ".").replace(/\\/g, "/");
-      expect(await run("RemoveProjectPath", { path: awkward })).toEqual({
+      assert.deepEqual(await run("RemoveProjectPath", { path: awkward }), {
         removed: true,
         path: directory,
       });
-      expect(lumine.project.getPaths()).toEqual([]);
+      assert.deepEqual(lumine.project.getPaths(), []);
     });
 
     it("reports a root it does not hold", async () => {
-      expect(await run("RemoveProjectPath", { path: directory })).toEqual({ removed: false });
+      assert.deepEqual(await run("RemoveProjectPath", { path: directory }), { removed: false });
     });
   });
 
   describe("every tool's declared behaviour", () => {
-    const { tools } = require("../lib/tools");
+    const { tools } = require("../../lib/tools");
 
     it("says whether it writes, and what that means if it does", () => {
       for (const tool of Object.values(tools)) {
-        expect(typeof tool.title).toBe("string");
-        expect(typeof tool.annotations.readOnlyHint).toBe("boolean");
-        expect(tool.annotations.openWorldHint).toBe(false);
+        assert.equal(typeof tool.title, "string");
+        assert.equal(typeof tool.annotations.readOnlyHint, "boolean");
+        assert.equal(tool.annotations.openWorldHint, false);
         if (tool.annotations.readOnlyHint) continue;
         // destructiveHint defaults to true, so a writing tool that leaves it
         // out is described to a host as destructive whether it is or not.
-        expect(typeof tool.annotations.destructiveHint).toBe("boolean");
-        expect(typeof tool.annotations.idempotentHint).toBe("boolean");
+        assert.equal(typeof tool.annotations.destructiveHint, "boolean");
+        assert.equal(typeof tool.annotations.idempotentHint, "boolean");
       }
     });
   });

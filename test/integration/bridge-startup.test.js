@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const http = require("node:http");
 
 describe("MCP bridge port allocation", () => {
@@ -6,8 +9,7 @@ describe("MCP bridge port allocation", () => {
   let servers;
 
   beforeEach(() => {
-    jasmine.useRealClock();
-    bridgeApi = require("../lib/bridge");
+    bridgeApi = require("../../lib/bridge");
     bridges = [];
     servers = [];
   });
@@ -66,14 +68,14 @@ describe("MCP bridge port allocation", () => {
     const response = await fetch(`http://${bridge.host}:${bridge.port}/health`, {
       signal: AbortSignal.timeout(3000),
     });
-    expect(response.status).toBe(200);
-    expect((await response.json()).status).toBe("ok");
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, "ok");
   }
 
-  function refuseListen(error) {
+  function refuseListen(t, error) {
     const attempts = [];
     const createServer = http.createServer;
-    spyOn(http, "createServer").and.callFake((...args) => {
+    t.mock.method(http, "createServer", (...args) => {
       const server = createServer(...args);
       servers.push(server);
       server.listen = (port) => {
@@ -86,7 +88,7 @@ describe("MCP bridge port allocation", () => {
     return attempts;
   }
 
-  it("keeps a port claimed when another window reaches the same bind", async () => {
+  it("keeps a port claimed when another window reaches the same bind", async (t) => {
     const port = await freePort();
     const createServer = http.createServer;
     const pending = [];
@@ -94,7 +96,7 @@ describe("MCP bridge port allocation", () => {
     const firstBind = new Promise((resolve) => {
       reachedFirstBind = resolve;
     });
-    spyOn(http, "createServer").and.callFake((...args) => {
+    t.mock.method(http, "createServer", (...args) => {
       const server = createServer(...args);
       servers.push(server);
       if (server.listenerCount("request") === 0) return server;
@@ -118,17 +120,20 @@ describe("MCP bridge port allocation", () => {
     await firstBind;
     const results = await Promise.allSettled([first, start(port)]);
 
-    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+    assert.deepEqual(
+      results.map((result) => result.status),
+      ["fulfilled", "fulfilled"],
+    );
     const running = results.filter((result) => result.status === "fulfilled");
-    expect(new Set(running.map((result) => result.value.port)).size).toBe(2);
+    assert.equal(new Set(running.map((result) => result.value.port)).size, 2);
     for (const result of running) await expectHealthy(result.value);
   });
 
   for (const unavailable of ["EADDRINUSE", "EACCES"]) {
-    it(`finds fixture scan room after a high ephemeral suggestion and ${unavailable}`, async () => {
+    it(`finds fixture scan room after a high ephemeral suggestion and ${unavailable}`, async (t) => {
       const createServer = http.createServer;
       const requested = [];
-      spyOn(http, "createServer").and.callFake((...args) => {
+      t.mock.method(http, "createServer", (...args) => {
         const server = createServer(...args);
         const listen = server.listen;
         const address = server.address;
@@ -157,14 +162,14 @@ describe("MCP bridge port allocation", () => {
       });
 
       const { server, port } = await occupyPort();
-      expect(requested.slice(0, 3)).toEqual([0, 32768, 32868]);
-      expect(requested.filter((value) => value === 0).length).toBe(1);
-      expect(port).toBeLessThanOrEqual(65435);
-      expect(server.address().port).toBe(port);
+      assert.deepEqual(requested.slice(0, 3), [0, 32768, 32868]);
+      assert.equal(requested.filter((value) => value === 0).length, 1);
+      assert.ok(port <= 65435);
+      assert.equal(server.address().port, port);
       const response = await fetch(`http://127.0.0.1:${port}/`, {
         signal: AbortSignal.timeout(3000),
       });
-      expect(await response.text()).toBe("occupied");
+      assert.equal(await response.text(), "occupied");
     });
   }
 
@@ -172,9 +177,12 @@ describe("MCP bridge port allocation", () => {
     const port = await freePort();
     const results = await Promise.allSettled(Array.from({ length: 6 }, () => start(port)));
 
-    expect(results.every((result) => result.status === "fulfilled")).toBe(true);
+    assert.equal(
+      results.every((result) => result.status === "fulfilled"),
+      true,
+    );
     const running = results.filter((result) => result.status === "fulfilled");
-    expect(new Set(running.map((result) => result.value.port)).size).toBe(6);
+    assert.equal(new Set(running.map((result) => result.value.port)).size, 6);
     for (const result of running) await expectHealthy(result.value);
   });
 
@@ -182,12 +190,12 @@ describe("MCP bridge port allocation", () => {
     const { port } = await occupyPort();
     const bridge = await start(port);
 
-    expect(bridge.port).toBeGreaterThan(port);
+    assert.ok(bridge.port > port);
     await expectHealthy(bridge);
     const response = await fetch(`http://127.0.0.1:${port}/`, {
       signal: AbortSignal.timeout(3000),
     });
-    expect(await response.text()).toBe("occupied");
+    assert.equal(await response.text(), "occupied");
   });
 
   it("releases its port when stopped so a new bridge can bind it", async () => {
@@ -198,39 +206,48 @@ describe("MCP bridge port allocation", () => {
     bridges.splice(bridges.indexOf(bridge), 1);
 
     const replacement = await start(port);
-    expect(replacement.port).toBe(port);
+    assert.equal(replacement.port, port);
     await expectHealthy(replacement);
   });
 
-  it("propagates a bind failure other than EADDRINUSE without trying another port", async () => {
+  it("propagates a bind failure other than EADDRINUSE without trying another port", async (t) => {
     const failure = Object.assign(new Error("permission denied"), { code: "EACCES" });
-    const attempts = refuseListen(failure);
+    const attempts = refuseListen(t, failure);
 
-    await expectAsync(bridgeApi.startBridge({ port: 3000 })).toBeRejectedWith(failure);
-    expect(attempts).toEqual([3000]);
+    await assert.rejects(
+      bridgeApi.startBridge({ port: 3000 }),
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(failure),
+    );
+    assert.deepEqual(attempts, [3000]);
   });
 
-  it("limits an exhausted scan to 100 occupied ports", async () => {
+  it("limits an exhausted scan to 100 occupied ports", async (t) => {
     const failure = Object.assign(new Error("address in use"), { code: "EADDRINUSE" });
-    const attempts = refuseListen(failure);
+    const attempts = refuseListen(t, failure);
 
-    await expectAsync(bridgeApi.startBridge({ port: 3000 })).toBeRejected();
-    expect(attempts).toEqual(Array.from({ length: 100 }, (_, index) => 3000 + index));
+    await assert.rejects(bridgeApi.startBridge({ port: 3000 }));
+    assert.deepEqual(
+      attempts,
+      Array.from({ length: 100 }, (_, index) => 3000 + index),
+    );
   });
 
-  it("stops scanning at the highest TCP port", async () => {
+  it("stops scanning at the highest TCP port", async (t) => {
     const failure = Object.assign(new Error("address in use"), { code: "EADDRINUSE" });
-    const attempts = refuseListen(failure);
+    const attempts = refuseListen(t, failure);
 
-    await expectAsync(bridgeApi.startBridge({ port: 65534 })).toBeRejected();
-    expect(attempts).toEqual([65534, 65535]);
+    await assert.rejects(bridgeApi.startBridge({ port: 65534 }));
+    assert.deepEqual(attempts, [65534, 65535]);
   });
 
-  it("makes only one attempt when the OS is asked to choose an ephemeral port", async () => {
+  it("makes only one attempt when the OS is asked to choose an ephemeral port", async (t) => {
     const failure = Object.assign(new Error("address in use"), { code: "EADDRINUSE" });
-    const attempts = refuseListen(failure);
+    const attempts = refuseListen(t, failure);
 
-    await expectAsync(bridgeApi.startBridge({ port: 0 })).toBeRejected();
-    expect(attempts).toEqual([0]);
+    await assert.rejects(bridgeApi.startBridge({ port: 0 }));
+    assert.deepEqual(attempts, [0]);
   });
 });

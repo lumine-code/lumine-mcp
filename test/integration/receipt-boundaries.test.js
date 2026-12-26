@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -6,11 +8,10 @@ const timers = require("node:timers");
 
 describe("MCP native operation receipts and transport", () => {
   let main, tools, bridgeApi, bridge, directory, file, leases, hub;
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const name of ["openPath", "openExternal", "openApplication", "showItemInFolder"])
-      spyOn(lumine.shell, name).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
+      t.mock.method(lumine.shell, name, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     lumine.config.set("lumine-mcp.autoStart", false);
     lumine.config.set("lumine-mcp.toolList", []);
     directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mcp-owned-receipts-")));
@@ -23,7 +24,7 @@ describe("MCP native operation receipts and transport", () => {
     leases = [];
     hub = new lumine.packages.serviceHub.constructor();
     leases.push(hub.consume("mcp.tools", "^1.0.0", (payload) => main.consumeMcpTools(payload)));
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
   });
   afterEach(async () => {
     for (const lease of leases) lease.dispose();
@@ -98,13 +99,13 @@ describe("MCP native operation receipts and transport", () => {
     try {
       await Promise.resolve();
       await Promise.resolve();
-      expect(settled).toBe(false);
+      assert.equal(settled, false);
     } finally {
       gate.resolve();
     }
     const result = await closing;
-    expect(result).toEqual({ success: true, data: { closed: false } });
-    expect(editor.isDestroyed()).toBe(false);
+    assert.deepEqual(result, { success: true, data: { closed: false } });
+    assert.equal(editor.isDestroyed(), false);
   });
 
   it("preserves edits made after the accepted save before a requested close", async () => {
@@ -112,50 +113,64 @@ describe("MCP native operation receipts and transport", () => {
     editor.setText("accepted save\n");
     leases.push(editor.getBuffer().onDidSave(() => editor.setText("new unsaved edit\n")));
     const result = await tools.executeTool("CloseFile", { path: file, save: true });
-    expect(result).toEqual({ success: true, data: { closed: false } });
-    expect(editor.isDestroyed()).toBe(false);
-    expect(fs.readFileSync(file, "utf8")).toBe("accepted save\n");
-    if (!editor.isDestroyed()) expect(editor.getText()).toBe("new unsaved edit\n");
+    assert.deepEqual(result, { success: true, data: { closed: false } });
+    assert.equal(editor.isDestroyed(), false);
+    assert.equal(fs.readFileSync(file, "utf8"), "accepted save\n");
+    if (!editor.isDestroyed()) assert.equal(editor.getText(), "new unsaved edit\n");
   });
 
-  it("reports a native large-file open declined by the user", async () => {
+  it("reports a native large-file open declined by the user", async (t) => {
     const large = path.join(directory, "large.txt");
     fs.writeFileSync(large, Buffer.alloc(2 * 1048576, 65));
     lumine.config.set("core.warnOnLargeFileLimit", 1);
-    spyOn(lumine.applicationDelegate, "confirm").and.resolveTo(1);
+    t.mock.method(lumine.applicationDelegate, "confirm", async () => 1);
     const result = await tools.executeTool("OpenFile", { path: large });
-    expect(result.success).toBe(true);
-    expect(result.data.opened).toBe(false);
-    expect(lumine.workspace.getTextEditors().some((editor) => editor.getPath() === large)).toBe(
+    assert.equal(result.success, true);
+    assert.equal(result.data.opened, false);
+    assert.equal(
+      lumine.workspace.getTextEditors().some((editor) => editor.getPath() === large),
       false,
     );
   });
 
-  it("returns an explicit cancellation for a native unsaved editor save", async () => {
+  it("returns an explicit cancellation for a native unsaved editor save", async (t) => {
     const editor = await lumine.workspace.open();
     editor.setText("owned unsaved source\n");
     const window = lumine.workspace.paneForItem(editor).getContainer().getWindow();
-    const dialog = spyOn(window, "showSaveDialog").and.resolveTo({
-      canceled: true,
-    });
+    const dialog = t.mock.method(
+      window,
+      "showSaveDialog",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })({
+        canceled: true,
+      }),
+    );
     const result = await tools.executeTool("SaveFile");
-    expect(result).toEqual({ success: true, data: { saved: false } });
-    expect(dialog).toHaveBeenCalled();
-    expect(editor.getText()).toBe("owned unsaved source\n");
-    expect(editor.isDestroyed()).toBe(false);
+    assert.deepEqual(result, { success: true, data: { saved: false } });
+    assert.ok(dialog.mock.callCount() > 0);
+    assert.equal(editor.getText(), "owned unsaved source\n");
+    assert.equal(editor.isDestroyed(), false);
   });
 
-  it("saves a native unsaved editor to its accepted owned destination", async () => {
+  it("saves a native unsaved editor to its accepted owned destination", async (t) => {
     const editor = await lumine.workspace.open();
     editor.setText("owned accepted source\n");
     const destination = path.join(directory, "accepted.txt");
     const window = lumine.workspace.paneForItem(editor).getContainer().getWindow();
-    spyOn(window, "showSaveDialog").and.resolveTo({ filePath: destination });
-    expect(await tools.executeTool("SaveFile")).toEqual({
+    t.mock.method(
+      window,
+      "showSaveDialog",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })({ filePath: destination }),
+    );
+    assert.deepEqual(await tools.executeTool("SaveFile"), {
       success: true,
       data: { saved: true, path: destination },
     });
-    expect(fs.existsSync(destination) ? fs.readFileSync(destination, "utf8") : null).toBe(
+    assert.equal(
+      fs.existsSync(destination) ? fs.readFileSync(destination, "utf8") : null,
       "owned accepted source\n",
     );
   });
@@ -169,12 +184,12 @@ describe("MCP native operation receipts and transport", () => {
         editor.setText("edit while closing\n");
       }),
     );
-    expect(await tools.executeTool("CloseFile", { path: file, save: true })).toEqual({
+    assert.deepEqual(await tools.executeTool("CloseFile", { path: file, save: true }), {
       success: true,
       data: { closed: false },
     });
-    expect(editor.isDestroyed()).toBe(false);
-    expect(fs.readFileSync(file, "utf8")).toBe("original\n");
+    assert.equal(editor.isDestroyed(), false);
+    assert.equal(fs.readFileSync(file, "utf8"), "original\n");
   });
 
   it("keeps a shared tool live after one actual ServiceHub consumer withdraws", async () => {
@@ -182,7 +197,7 @@ describe("MCP native operation receipts and transport", () => {
     const second = hub.consume("mcp.tools", "^1.0.0", (payload) => main.consumeMcpTools(payload));
     leases.push(second);
     leases[0].dispose();
-    expect(await request("OwnedEcho")).toEqual({ success: true, data: { value: "shared" } });
+    assert.deepEqual(await request("OwnedEcho"), { success: true, data: { value: "shared" } });
   });
 
   it("restores the latest surviving same-name tool in A-B-A registration order", async () => {
@@ -190,26 +205,26 @@ describe("MCP native operation receipts and transport", () => {
     provide("OwnedEcho", "B");
     const newest = hub.provide("mcp.tools", "1.0.0", [first.tool]);
     leases.push(newest);
-    expect((await request("OwnedEcho")).data).toEqual({ value: "A" });
+    assert.deepEqual((await request("OwnedEcho")).data, { value: "A" });
     newest.dispose();
-    expect((await request("OwnedEcho")).data).toEqual({ value: "B" });
+    assert.deepEqual((await request("OwnedEcho")).data, { value: "B" });
   });
 
   it("accepts a contributed tool named like an Object prototype member", async () => {
     provide("toString", "literal tool");
-    expect(await request("toString")).toEqual({ success: true, data: { value: "literal tool" } });
+    assert.deepEqual(await request("toString"), { success: true, data: { value: "literal tool" } });
   });
 
   it("withdraws manual tool leases on Package retirement and preserves the next generation", async () => {
     const old = main.consumeMcpTools([{ name: "OwnedManual", execute: () => ({ value: "old" }) }]);
     leases.push(old);
-    expect((await request("OwnedManual")).data).toEqual({ value: "old" });
+    assert.deepEqual((await request("OwnedManual")).data, { value: "old" });
     await lumine.packages.deactivatePackage("lumine-mcp");
-    expect((await request("OwnedManual")).success).toBe(false);
+    assert.equal((await request("OwnedManual")).success, false);
     main = (await lumine.packages.activatePackage("lumine-mcp")).mainModule;
     leases.push(main.consumeMcpTools([{ name: "OwnedManual", execute: () => ({ value: "new" }) }]));
     old.dispose();
-    expect((await request("OwnedManual")).data).toEqual({ value: "new" });
+    assert.deepEqual((await request("OwnedManual")).data, { value: "new" });
   });
 
   it("responds to a malformed native HTTP target without an unhandled rejection", async () => {
@@ -238,8 +253,8 @@ describe("MCP native operation receipts and transport", () => {
       client.setTimeout(700, () => client.destroy(new Error("Owned request deadline")));
       client.end();
     });
-    expect(status).toBe(500);
-    expect(thrown.length).toBe(0);
+    assert.equal(status, 500);
+    assert.ok(thrown.length === 0);
   });
 
   it("decodes a Unicode JSON value split inside its UTF8 code point on the native socket", async () => {
@@ -268,6 +283,6 @@ describe("MCP native operation receipts and transport", () => {
       client.write(body.subarray(0, split));
       timers.setTimeout(() => client.end(body.subarray(split)), 30);
     });
-    expect(reply).toEqual({ success: true, data: { value: "before € after" } });
+    assert.deepEqual(reply, { success: true, data: { value: "before € after" } });
   });
 });

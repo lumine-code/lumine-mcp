@@ -1,4 +1,6 @@
-const { startBridge, stopBridge, setExternalTools } = require("../lib/bridge");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { startBridge, stopBridge, setExternalTools } = require("../../lib/bridge");
 
 // What the toggle list says and what the bridge serves are two answers to the
 // same question, and they used to be able to disagree: an empty greenlist read
@@ -25,7 +27,7 @@ describe("lumine-mcp tool list", () => {
       .sort();
 
   beforeEach(async () => {
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     lumine.config.set("lumine-mcp.autoStart", false);
     const activation = lumine.packages.activatePackage("lumine-mcp");
     Promise.resolve();
@@ -47,29 +49,29 @@ describe("lumine-mcp tool list", () => {
 
   describe("a blacklist", () => {
     it("serves everything that is not on it", async () => {
-      expect(await servedTools()).not.toContain("CloseFile");
-      expect(await servedTools()).toContain("GetActiveEditor");
-      expect(await servedTools()).toEqual(shownAsEnabled());
+      assert.ok(!(await servedTools()).includes("CloseFile"));
+      assert.ok((await servedTools()).includes("GetActiveEditor"));
+      assert.deepEqual(await servedTools(), shownAsEnabled());
     });
 
     it("turns a tool off and on again", async () => {
       view.toggleTool("GetActiveEditor");
-      expect(await servedTools()).not.toContain("GetActiveEditor");
+      assert.ok(!(await servedTools()).includes("GetActiveEditor"));
 
       view.toggleTool("GetActiveEditor");
-      expect(await servedTools()).toContain("GetActiveEditor");
+      assert.ok((await servedTools()).includes("GetActiveEditor"));
     });
 
     it("serves nothing after disable-all", async () => {
       view.disableAll();
-      expect(await servedTools()).toEqual([]);
-      expect(shownAsEnabled()).toEqual([]);
+      assert.deepEqual(await servedTools(), []);
+      assert.deepEqual(shownAsEnabled(), []);
     });
 
     it("serves everything after enable-all", async () => {
       view.enableAll();
-      expect(await servedTools()).toContain("CloseFile");
-      expect(await servedTools()).toEqual(shownAsEnabled());
+      assert.ok((await servedTools()).includes("CloseFile"));
+      assert.deepEqual(await servedTools(), shownAsEnabled());
     });
   });
 
@@ -82,22 +84,22 @@ describe("lumine-mcp tool list", () => {
     });
 
     it("serves only what is on it", async () => {
-      expect(await servedTools()).toEqual(["GetActiveEditor"]);
-      expect(await servedTools()).toEqual(shownAsEnabled());
+      assert.deepEqual(await servedTools(), ["GetActiveEditor"]);
+      assert.deepEqual(await servedTools(), shownAsEnabled());
     });
 
     // The one that used to invert: an empty greenlist read as everybody.
     it("serves nothing after disable-all", async () => {
       view.disableAll();
-      expect(view.toolList).toEqual([]);
-      expect(await servedTools()).toEqual([]);
-      expect(shownAsEnabled()).toEqual([]);
+      assert.deepEqual(view.toolList, []);
+      assert.deepEqual(await servedTools(), []);
+      assert.deepEqual(shownAsEnabled(), []);
     });
 
     it("serves everything after enable-all", async () => {
       view.enableAll();
-      expect(await servedTools()).toContain("CloseFile");
-      expect(await servedTools()).toEqual(shownAsEnabled());
+      assert.ok((await servedTools()).includes("CloseFile"));
+      assert.deepEqual(await servedTools(), shownAsEnabled());
     });
   });
 
@@ -108,9 +110,9 @@ describe("lumine-mcp tool list", () => {
     it("keeps the same tools enabled", async () => {
       const before = await servedTools();
       view.toggleMode();
-      expect(view.listMode).toBe("greenlist");
-      expect(await servedTools()).toEqual(before);
-      expect(shownAsEnabled()).toEqual(before);
+      assert.equal(view.listMode, "greenlist");
+      assert.deepEqual(await servedTools(), before);
+      assert.deepEqual(shownAsEnabled(), before);
     });
 
     it("keeps them enabled on the way back too", async () => {
@@ -118,8 +120,8 @@ describe("lumine-mcp tool list", () => {
       const before = await servedTools();
       view.toggleMode();
       view.toggleMode();
-      expect(view.listMode).toBe("blacklist");
-      expect(await servedTools()).toEqual(before);
+      assert.equal(view.listMode, "blacklist");
+      assert.deepEqual(await servedTools(), before);
     });
 
     // Which is the whole point of the mode: what happens to a tool that
@@ -128,12 +130,12 @@ describe("lumine-mcp tool list", () => {
       const later = new Map([["LaterTool", { name: "LaterTool", execute: () => null }]]);
 
       setExternalTools(later);
-      expect(await servedTools()).toContain("LaterTool");
+      assert.ok((await servedTools()).includes("LaterTool"));
 
       setExternalTools(new Map());
       view.toggleMode();
       setExternalTools(later);
-      expect(await servedTools()).not.toContain("LaterTool");
+      assert.ok(!(await servedTools()).includes("LaterTool"));
     });
   });
 
@@ -144,12 +146,12 @@ describe("lumine-mcp tool list", () => {
 
       view.resetDefaults();
 
-      expect(view.listMode).toBe("blacklist");
+      assert.equal(view.listMode, "blacklist");
       // The tools that discard something: a tab and a project root.
-      expect(view.toolList).toEqual(["CloseFile", "RemoveProjectPath"]);
+      assert.deepEqual(view.toolList, ["CloseFile", "RemoveProjectPath"]);
       const served = await servedTools();
-      expect(served).toContain("GetActiveEditor");
-      expect(served).not.toContain("CloseFile");
+      assert.ok(served.includes("GetActiveEditor"));
+      assert.ok(!served.includes("CloseFile"));
     });
   });
 });

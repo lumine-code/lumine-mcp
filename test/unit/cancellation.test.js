@@ -5,22 +5,7 @@ const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 const timers = require("node:timers");
 
-// This file also runs with `node --test spec/cancellation-spec.js`: the stdio
-// server and the test-only HTTP fixture need no editor or native modules.
-function test(name, body) {
-  if (typeof jasmine === "undefined") {
-    require("node:test").test(name, { timeout: 15000 }, body);
-  } else {
-    it(
-      name,
-      async () => {
-        jasmine.useRealClock();
-        await body();
-      },
-      15000,
-    );
-  }
-}
+const { test } = require("node:test");
 
 function deadline(promise, description, timeout = 3000) {
   let timer;
@@ -77,10 +62,9 @@ async function fixture() {
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const child = spawn(process.execPath, [path.join(__dirname, "..", "lib", "server.js")], {
+  const child = spawn(process.execPath, [path.join(__dirname, "../..", "lib", "server.js")], {
     env: {
       ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
       LUMINE_BRIDGE_PORT: String(server.address().port),
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -158,41 +142,52 @@ async function fixture() {
   };
 }
 
-test("cancelling ConnectToLumine after authorization aborts backend initialization and releases the control barrier", async () => {
-  const harness = await fixture();
-  try {
-    await harness.initialize();
-    harness.connect();
-    await waitFor(() => harness.state.initializationPending, "backend initialization");
-    harness.tell({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
-    const result = await harness.ask({ jsonrpc: "2.0", id: 3, method: "tools/list" });
-    assert.deepEqual(
-      result.result.tools.map((tool) => tool.name),
-      ["ConnectToLumine"],
-    );
-    await waitFor(() => harness.state.initializationClosed, "cancelled HTTP initialization socket");
-    assert.equal(
-      harness.messages.some((message) => message.id === 2),
-      false,
-    );
-    assert.equal(harness.state.initializedNotifications, 0);
-  } finally {
-    await harness.dispose();
-  }
-});
+test(
+  "cancelling ConnectToLumine after authorization aborts backend initialization and releases the control barrier",
+  { timeout: 15000 },
+  async () => {
+    const harness = await fixture();
+    try {
+      await harness.initialize();
+      harness.connect();
+      await waitFor(() => harness.state.initializationPending, "backend initialization");
+      harness.tell({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+      const result = await harness.ask({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+      assert.deepEqual(
+        result.result.tools.map((tool) => tool.name),
+        ["ConnectToLumine"],
+      );
+      await waitFor(
+        () => harness.state.initializationClosed,
+        "cancelled HTTP initialization socket",
+      );
+      assert.equal(
+        harness.messages.some((message) => message.id === 2),
+        false,
+      );
+      assert.equal(harness.state.initializedNotifications, 0);
+    } finally {
+      await harness.dispose();
+    }
+  },
+);
 
-test("stdio EOF after authorization aborts pending backend initialization and exits promptly", async () => {
-  const harness = await fixture();
-  try {
-    await harness.initialize();
-    harness.connect();
-    await waitFor(() => harness.state.initializationPending, "backend initialization");
-    harness.child.stdin.end();
-    const exit = await deadline(harness.exited, "stdio EOF shutdown");
-    assert.equal(exit.code, 0);
-    await waitFor(() => harness.state.initializationClosed, "closed HTTP initialization socket");
-    assert.equal(harness.state.initializedNotifications, 0);
-  } finally {
-    await harness.dispose();
-  }
-});
+test(
+  "stdio EOF after authorization aborts pending backend initialization and exits promptly",
+  { timeout: 15000 },
+  async () => {
+    const harness = await fixture();
+    try {
+      await harness.initialize();
+      harness.connect();
+      await waitFor(() => harness.state.initializationPending, "backend initialization");
+      harness.child.stdin.end();
+      const exit = await deadline(harness.exited, "stdio EOF shutdown");
+      assert.equal(exit.code, 0);
+      await waitFor(() => harness.state.initializationClosed, "closed HTTP initialization socket");
+      assert.equal(harness.state.initializedNotifications, 0);
+    } finally {
+      await harness.dispose();
+    }
+  },
+);

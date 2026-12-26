@@ -1,12 +1,15 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const endpoint = require("../lib/endpoint");
+const endpoint = require("../../lib/endpoint");
 
 describe("lumine-mcp", () => {
   let mainModule, bridgeApi, lumineHome, originalLumineHome;
 
-  beforeEach(async () => {
+  beforeEach(async (testContext) => {
     // Migration reads LUMINE_HOME afresh. Point it at scratch space so package
     // activation never touches endpoint records belonging to a real window.
     originalLumineHome = process.env.LUMINE_HOME;
@@ -19,9 +22,9 @@ describe("lumine-mcp", () => {
     Promise.resolve();
     lumine.hooks.trigger("core:loaded-shell-environment");
     mainModule = (await activation).mainModule;
-    bridgeApi = require("../lib/bridge");
+    bridgeApi = require("../../lib/bridge");
     const start = bridgeApi.startBridge;
-    spyOn(bridgeApi, "startBridge").and.callFake((options) => start({ ...options, port: 0 }));
+    testContext.mock.method(bridgeApi, "startBridge", (options) => start({ ...options, port: 0 }));
   });
 
   afterEach(() => {
@@ -36,28 +39,28 @@ describe("lumine-mcp", () => {
       const commands = lumine.commands
         .findCommands({ target: workspace })
         .map((command) => command.name);
-      expect(commands).toContain("lumine-mcp:toggle-tools");
-      expect(commands).toContain("lumine-mcp:start");
-      expect(commands).toContain("lumine-mcp:stop");
-      expect(commands).toContain("lumine-mcp:status");
-      expect(commands).toContain("lumine-mcp:register-to-claude");
-      expect(commands).toContain("lumine-mcp:register-to-codex");
+      assert.ok(commands.includes("lumine-mcp:toggle-tools"));
+      assert.ok(commands.includes("lumine-mcp:start"));
+      assert.ok(commands.includes("lumine-mcp:stop"));
+      assert.ok(commands.includes("lumine-mcp:status"));
+      assert.ok(commands.includes("lumine-mcp:register-to-claude"));
+      assert.ok(commands.includes("lumine-mcp:register-to-codex"));
     });
 
     it("exposes the bridge state accessors", () => {
       const service = mainModule.provideMcpBridge();
-      expect(typeof service.getBridgePort).toBe("function");
-      expect(typeof service.getBridgePortWhenReady).toBe("function");
-      expect(typeof service.isRunning).toBe("function");
-      expect(typeof service.getServerPath).toBe("function");
+      assert.equal(typeof service.getBridgePort, "function");
+      assert.equal(typeof service.getBridgePortWhenReady, "function");
+      assert.equal(typeof service.isRunning, "function");
+      assert.equal(typeof service.getServerPath, "function");
 
-      expect(service.isRunning()).toBe(false);
-      expect(service.getBridgePort()).toBeNull();
-      expect(path.basename(service.getServerPath())).toBe("server.js");
+      assert.equal(service.isRunning(), false);
+      assert.equal(service.getBridgePort(), null);
+      assert.equal(path.basename(service.getServerPath()), "server.js");
     });
 
     it("returns null from the asynchronous accessor while the bridge is stopped", async () => {
-      expect(await mainModule.provideMcpBridge().getBridgePortWhenReady()).toBeNull();
+      assert.equal(await mainModule.provideMcpBridge().getBridgePortWhenReady(), null);
     });
 
     it("coalesces startup with asynchronous port consumers", async () => {
@@ -66,32 +69,37 @@ describe("lumine-mcp", () => {
       const port = await mainModule.provideMcpBridge().getBridgePortWhenReady();
       const bridge = await starting;
 
-      expect(await duplicate).toBe(bridge);
-      expect(port).toBe(bridge.port);
-      expect(mainModule.bridge).toBe(bridge);
+      assert.equal(await duplicate, bridge);
+      assert.equal(port, bridge.port);
+      assert.equal(mainModule.bridge, bridge);
 
       await mainModule.stopBridge();
-      expect(await mainModule.provideMcpBridge().getBridgePortWhenReady()).toBeNull();
+      assert.equal(await mainModule.provideMcpBridge().getBridgePortWhenReady(), null);
     });
 
-    it("shows and copies only the listening address", async () => {
-      const write = spyOn(lumine.clipboard, "write");
+    it("shows and copies only the listening address", async (testContext) => {
+      const write = testContext.mock.method(lumine.clipboard, "write", () => {});
       const bridge = await mainModule.startBridge();
       lumine.notifications.clear();
 
       mainModule.showStatus();
       const [notification] = lumine.notifications.getNotifications();
       const detail = notification.getDetail();
-      expect(detail).toContain(`Port: ${bridge.port}`);
-      expect(detail).toContain(`Host: ${bridge.host}`);
-      expect(detail).toContain("ConnectToLumine");
-      expect(detail).not.toContain(bridge.token);
-      expect(detail).not.toContain("Endpoint:");
+      assert.ok(detail.includes(`Port: ${bridge.port}`));
+      assert.ok(detail.includes(`Host: ${bridge.host}`));
+      assert.ok(detail.includes("ConnectToLumine"));
+      assert.ok(!detail.includes(bridge.token));
+      assert.ok(!detail.includes("Endpoint:"));
 
       const [button] = notification.getOptions().buttons;
-      expect(button.text).toBe("Copy Port");
+      assert.equal(button.text, "Copy Port");
       button.onDidClick();
-      expect(write).toHaveBeenCalledWith(String(bridge.port));
+      assert.ok(
+        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+          write.mock.calls,
+          [String(bridge.port)],
+        ),
+      );
 
       await mainModule.stopBridge();
     });
@@ -122,12 +130,12 @@ describe("lumine-mcp", () => {
       fs.writeFileSync(path.join(registry, "notes.txt"), "not mine");
       fs.writeFileSync(path.join(registry, "broken.json"), "{ half writ");
 
-      expect(endpoint.cleanupLegacyRegistry(registry)).toBe(1);
-      expect(fs.existsSync(path.join(registry, "3000.json"))).toBe(false);
-      expect(fs.existsSync(path.join(registry, "3001.json"))).toBe(true);
-      expect(fs.existsSync(path.join(registry, "3002.json"))).toBe(true);
-      expect(fs.existsSync(path.join(registry, "notes.txt"))).toBe(true);
-      expect(fs.existsSync(path.join(registry, "broken.json"))).toBe(true);
+      assert.equal(endpoint.cleanupLegacyRegistry(registry), 1);
+      assert.equal(fs.existsSync(path.join(registry, "3000.json")), false);
+      assert.equal(fs.existsSync(path.join(registry, "3001.json")), true);
+      assert.equal(fs.existsSync(path.join(registry, "3002.json")), true);
+      assert.equal(fs.existsSync(path.join(registry, "notes.txt")), true);
+      assert.equal(fs.existsSync(path.join(registry, "broken.json")), true);
     });
 
     it("removes the legacy directory when no files remain", () => {
@@ -144,8 +152,8 @@ describe("lumine-mcp", () => {
         }),
       );
 
-      expect(endpoint.cleanupLegacyRegistry(registry)).toBe(1);
-      expect(fs.existsSync(registry)).toBe(false);
+      assert.equal(endpoint.cleanupLegacyRegistry(registry), 1);
+      assert.equal(fs.existsSync(registry), false);
     });
   });
 
@@ -223,7 +231,6 @@ describe("lumine-mcp", () => {
     };
 
     beforeEach(async () => {
-      jasmine.useRealClock();
       // Port 0 lets the OS assign a free ephemeral port: no CI collisions.
       bridge = await bridgeApi.startBridge({ port: 0 });
       recentPorts.push(bridge.port);
@@ -242,27 +249,27 @@ describe("lumine-mcp", () => {
     });
 
     it("reports the actually bound port", () => {
-      expect(bridge.port).toBeGreaterThan(0);
+      assert.ok(bridge.port > 0);
     });
 
     it("answers the health check without a token", async () => {
       const response = await fetch(`${base}/health`);
-      expect(response.ok).toBe(true);
+      assert.equal(response.ok, true);
       const data = await response.json();
-      expect(data.status).toBe("ok");
+      assert.equal(data.status, "ok");
     });
 
     describe("access control", () => {
       it("refuses a request with no token", async () => {
         const response = await fetch(`${base}/tools`);
-        expect(response.status).toBe(401);
+        assert.equal(response.status, 401);
       });
 
       it("refuses a request with the wrong token", async () => {
         const response = await fetch(`${base}/tools`, {
           headers: { Authorization: `Bearer ${"0".repeat(bridge.token.length)}` },
         });
-        expect(response.status).toBe(401);
+        assert.equal(response.status, 401);
       });
 
       // A token of a different length must not be distinguishable from a
@@ -271,20 +278,20 @@ describe("lumine-mcp", () => {
         const response = await fetch(`${base}/tools`, {
           headers: { Authorization: "Bearer short" },
         });
-        expect(response.status).toBe(401);
+        assert.equal(response.status, 401);
       });
 
       // The loopback interface is reachable from every page the user visits,
       // so an Origin header is the tell that this is a browser and not a host.
       it("refuses anything carrying an Origin, token or not", async () => {
         for (const headers of [{ Origin: "https://evil.example" }, { ...auth, Origin: "null" }]) {
-          expect((await raw("/health", headers)).statusCode).toBe(403);
+          assert.equal((await raw("/health", headers)).statusCode, 403);
         }
       });
 
       it("offers no CORS headers to a browser that tries anyway", async () => {
         const response = await raw("/health");
-        expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+        assert.equal(response.headers["access-control-allow-origin"], undefined);
       });
 
       it("refuses browser origins before offering authorization", async () => {
@@ -294,8 +301,8 @@ describe("lumine-mcp", () => {
           "POST",
           JSON.stringify({ clientName: "Browser" }),
         );
-        expect(response.statusCode).toBe(403);
-        expect(authorizationNotification()).toBeUndefined();
+        assert.equal(response.statusCode, 403);
+        assert.equal(authorizationNotification(), undefined);
       });
     });
 
@@ -311,17 +318,17 @@ describe("lumine-mcp", () => {
         const pending = authorize("Terminal agent");
         const notification = await waitForAuthorizationNotification();
 
-        expect(notification.getDetail()).toContain("Terminal agent");
-        expect(notification.getDetail()).not.toContain(bridge.token);
-        expect(notification.getOptions().buttons.map((button) => button.text)).toEqual([
-          "Allow",
-          "Deny",
-        ]);
+        assert.ok(notification.getDetail().includes("Terminal agent"));
+        assert.ok(!notification.getDetail().includes(bridge.token));
+        assert.deepEqual(
+          notification.getOptions().buttons.map((button) => button.text),
+          ["Allow", "Deny"],
+        );
 
         notification.getOptions().buttons[0].onDidClick();
         const response = await pending;
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ authorized: true, token: bridge.token });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { authorized: true, token: bridge.token });
       });
 
       it("returns 403 when the user denies the request", async () => {
@@ -329,7 +336,7 @@ describe("lumine-mcp", () => {
         const notification = await waitForAuthorizationNotification();
         notification.getOptions().buttons[1].onDidClick();
 
-        expect((await pending).status).toBe(403);
+        assert.equal((await pending).status, 403);
       });
 
       it("treats dismissing the notification as denial", async () => {
@@ -337,7 +344,7 @@ describe("lumine-mcp", () => {
         const notification = await waitForAuthorizationNotification();
         notification.dismiss();
 
-        expect((await pending).status).toBe(403);
+        assert.equal((await pending).status, 403);
       });
 
       it("allows only one pending request in this window", async () => {
@@ -345,9 +352,9 @@ describe("lumine-mcp", () => {
         const notification = await waitForAuthorizationNotification();
         const second = await authorize("Second client");
 
-        expect(second.status).toBe(409);
+        assert.equal(second.status, 409);
         notification.getOptions().buttons[1].onDidClick();
-        expect((await first).status).toBe(403);
+        assert.equal((await first).status, 403);
       });
 
       it("withdraws the prompt when the requesting client disconnects", async () => {
@@ -361,13 +368,13 @@ describe("lumine-mcp", () => {
         const notification = await waitForAuthorizationNotification();
 
         controller.abort();
-        await expectAsync(pending).toBeRejected();
+        await assert.rejects(pending);
         await conditionPromise(() => notification.isDismissed());
 
         const next = authorize("Next client");
         const nextNotification = await waitForAuthorizationNotification();
         nextNotification.getOptions().buttons[1].onDidClick();
-        expect((await next).status).toBe(403);
+        assert.equal((await next).status, 403);
       });
 
       it("returns 408 when approval times out", async () => {
@@ -377,7 +384,7 @@ describe("lumine-mcp", () => {
         auth = { Authorization: `Bearer ${bridge.token}` };
         lumine.notifications.clear();
 
-        expect((await authorize()).status).toBe(408);
+        assert.equal((await authorize()).status, 408);
       });
 
       it("returns 503 when the bridge stops with a request pending", async () => {
@@ -386,7 +393,7 @@ describe("lumine-mcp", () => {
 
         const stopping = bridgeApi.stopBridge(bridge);
         bridge = null;
-        expect((await pending).status).toBe(503);
+        assert.equal((await pending).status, 503);
         await stopping;
       });
 
@@ -397,8 +404,8 @@ describe("lumine-mcp", () => {
           body: "{nope",
         });
 
-        expect(response.status).toBe(400);
-        expect(authorizationNotification()).toBeUndefined();
+        assert.equal(response.status, 400);
+        assert.equal(authorizationNotification(), undefined);
       });
 
       it("rejects an oversized authorization request without showing a prompt", async () => {
@@ -408,39 +415,39 @@ describe("lumine-mcp", () => {
           body: JSON.stringify({ clientName: "x".repeat(5000) }),
         });
 
-        expect(response.status).toBe(400);
-        expect(authorizationNotification()).toBeUndefined();
+        assert.equal(response.status, 400);
+        assert.equal(authorizationNotification(), undefined);
       });
     });
 
     it("does not create an endpoint registry", () => {
-      expect(fs.existsSync(path.join(lumineHome, "mcp"))).toBe(false);
+      assert.equal(fs.existsSync(path.join(lumineHome, "mcp")), false);
     });
 
     it("lists enabled tools and hides blacklisted ones", async () => {
       const { tools } = await (await get("/tools")).json();
       const names = tools.map((t) => t.name);
-      expect(names).toContain("GetActiveEditor");
-      expect(names).toContain("GetProjectPaths");
+      assert.ok(names.includes("GetActiveEditor"));
+      assert.ok(names.includes("GetProjectPaths"));
       // CloseFile and RemoveProjectPath are blacklisted by default.
-      expect(names).not.toContain("CloseFile");
-      expect(names).not.toContain("RemoveProjectPath");
+      assert.ok(!names.includes("CloseFile"));
+      assert.ok(!names.includes("RemoveProjectPath"));
     });
 
     it("executes a builtin tool over the REST endpoint", async () => {
       const response = await post("/tools/GetProjectPaths", "{}");
-      expect(response.ok).toBe(true);
+      assert.equal(response.ok, true);
       const result = await response.json();
-      expect(result.success).toBe(true);
-      expect(Array.isArray(result.data)).toBe(true);
+      assert.equal(result.success, true);
+      assert.equal(Array.isArray(result.data), true);
     });
 
     it("refuses to execute a disabled tool", async () => {
       const response = await post("/tools/CloseFile", "{}");
-      expect(response.status).toBe(400);
+      assert.equal(response.status, 400);
       const result = await response.json();
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("disabled");
+      assert.equal(result.success, false);
+      assert.ok(result.error.includes("disabled"));
     });
 
     describe("the protocol lifecycle", () => {
@@ -460,22 +467,22 @@ describe("lumine-mcp", () => {
       // older one that we had agreed to its request when we had not.
       it("answers initialize in the version the client asked for", async () => {
         const answer = await (await post("/mcp", initialize("2025-06-18"))).json();
-        expect(answer.result.protocolVersion).toBe("2025-06-18");
+        assert.equal(answer.result.protocolVersion, "2025-06-18");
       });
 
       it("answers in its own version when the client's is unknown", async () => {
         const answer = await (await post("/mcp", initialize("1.0.0"))).json();
-        expect(answer.result.protocolVersion).toBe("2025-11-25");
+        assert.equal(answer.result.protocolVersion, "2025-11-25");
       });
 
       it("declares that its tool list changes", async () => {
         const answer = await (await post("/mcp", initialize("2025-11-25"))).json();
-        expect(answer.result.capabilities.tools.listChanged).toBe(true);
+        assert.equal(answer.result.capabilities.tools.listChanged, true);
       });
 
       it("refuses a request that names no session", async () => {
         const response = await post("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
-        expect(response.status).toBe(400);
+        assert.equal(response.status, 400);
       });
 
       it("refuses a request naming a session it does not know", async () => {
@@ -489,30 +496,31 @@ describe("lumine-mcp", () => {
           body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
         });
         // 404 is what tells a client to start over rather than to give up.
-        expect(response.status).toBe(404);
+        assert.equal(response.status, 404);
       });
 
       // Both are what a client has before it can hold a session, and a
       // notification cannot be answered at all, so refusing one is only silent.
       it("lets initialize, ping and notifications through without one", async () => {
-        expect((await post("/mcp", initialize("2025-11-25"))).status).toBe(200);
-        expect((await post("/mcp", { jsonrpc: "2.0", id: 2, method: "ping" })).status).toBe(200);
-        expect(
+        assert.equal((await post("/mcp", initialize("2025-11-25"))).status, 200);
+        assert.equal((await post("/mcp", { jsonrpc: "2.0", id: 2, method: "ping" })).status, 200);
+        assert.equal(
           (await post("/mcp", { jsonrpc: "2.0", method: "notifications/initialized" })).status,
-        ).toBe(202);
+          202,
+        );
       });
 
       it("forgets a session that is terminated, and says so afterwards", async () => {
         const session = await openSession();
         const headers = { ...auth, "Mcp-Session-Id": session };
-        expect((await fetch(`${base}/mcp`, { method: "DELETE", headers })).status).toBe(204);
+        assert.equal((await fetch(`${base}/mcp`, { method: "DELETE", headers })).status, 204);
 
         const response = await fetch(`${base}/mcp`, {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }),
         });
-        expect(response.status).toBe(404);
+        assert.equal(response.status, 404);
       });
 
       it("hands a batch back the session its initialize opened", async () => {
@@ -520,7 +528,7 @@ describe("lumine-mcp", () => {
           initialize("2025-11-25"),
           { jsonrpc: "2.0", id: 2, method: "ping" },
         ]);
-        expect(response.headers.get("mcp-session-id")).toBeTruthy();
+        assert.ok(response.headers.get("mcp-session-id"));
       });
 
       it("refuses an MCP-Protocol-Version it does not speak", async () => {
@@ -533,7 +541,7 @@ describe("lumine-mcp", () => {
           },
           body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
         });
-        expect(response.status).toBe(400);
+        assert.equal(response.status, 400);
       });
 
       describe("the server's own channel to the client", () => {
@@ -589,7 +597,7 @@ describe("lumine-mcp", () => {
           const response = await fetch(`${base}/mcp`, {
             headers: { ...auth, Accept: "text/event-stream", "Mcp-Session-Id": "nope" },
           });
-          expect(response.status).toBe(404);
+          assert.equal(response.status, 404);
         });
       });
     });
@@ -602,10 +610,10 @@ describe("lumine-mcp", () => {
         params: { protocolVersion: "2025-11-25", clientInfo: { name: "spec" } },
       });
       const session = initResponse.headers.get("mcp-session-id");
-      expect(session).toBeTruthy();
+      assert.ok(session);
       const init = await initResponse.json();
-      expect(init.result.serverInfo.name).toBe("lumine-mcp");
-      expect(init.result.protocolVersion).toBe("2025-11-25");
+      assert.equal(init.result.serverInfo.name, "lumine-mcp");
+      assert.equal(init.result.protocolVersion, "2025-11-25");
 
       const callResponse = await fetch(`${base}/mcp`, {
         method: "POST",
@@ -618,8 +626,8 @@ describe("lumine-mcp", () => {
         }),
       });
       const call = await callResponse.json();
-      expect(call.result.isError).toBe(false);
-      expect(Array.isArray(JSON.parse(call.result.content[0].text))).toBe(true);
+      assert.equal(call.result.isError, false);
+      assert.equal(Array.isArray(JSON.parse(call.result.content[0].text)), true);
     });
 
     it("registers and unregisters external tools", async () => {
@@ -634,15 +642,15 @@ describe("lumine-mcp", () => {
       ]);
 
       let { tools } = await (await get("/tools")).json();
-      expect(tools.map((t) => t.name)).toContain("SpecTool");
+      assert.ok(tools.map((t) => t.name).includes("SpecTool"));
 
       const result = await (await post("/tools/SpecTool", "{}")).json();
-      expect(result.success).toBe(true);
-      expect(result.data).toEqual({ hello: "lumine" });
+      assert.equal(result.success, true);
+      assert.deepEqual(result.data, { hello: "lumine" });
 
       disposable.dispose();
       ({ tools } = await (await get("/tools")).json());
-      expect(tools.map((t) => t.name)).not.toContain("SpecTool");
+      assert.ok(!tools.map((t) => t.name).includes("SpecTool"));
     });
 
     describe("request-scoped observation", () => {
@@ -703,8 +711,11 @@ describe("lumine-mcp", () => {
           ]),
         );
         const answer = await (await rpc(waitCall(2))).json();
-        expect(answer.result.structuredContent).toEqual({ executionId: "e1", status: "queued" });
-        expect(JSON.parse(answer.result.content[0].text)).toEqual(answer.result.structuredContent);
+        assert.deepEqual(answer.result.structuredContent, { executionId: "e1", status: "queued" });
+        assert.deepEqual(
+          JSON.parse(answer.result.content[0].text),
+          answer.result.structuredContent,
+        );
       });
 
       it("keeps text compatibility for clients negotiating the oldest protocol", async () => {
@@ -719,20 +730,21 @@ describe("lumine-mcp", () => {
           new Map([["WaitSpec", { name: "WaitSpec", execute: () => ({ status: "ready" }) }]]),
         );
         const answer = await (await rpc(waitCall(2), undefined, oldSession)).json();
-        expect(answer.result.structuredContent).toBeUndefined();
-        expect(JSON.parse(answer.result.content[0].text)).toEqual({ status: "ready" });
+        assert.equal(answer.result.structuredContent, undefined);
+        assert.deepEqual(JSON.parse(answer.result.content[0].text), { status: "ready" });
       });
 
       it("ignores malformed cancellation parameters without affecting active work", async () => {
         const context = registerWait();
         const pendingCall = rpc(waitCall(2));
         await conditionPromise(() => context());
-        expect(
+        assert.equal(
           (await rpc({ jsonrpc: "2.0", method: "notifications/cancelled", params: null })).status,
-        ).toBe(202);
-        expect(context().signal.aborted).toBeFalse();
+          202,
+        );
+        assert.equal(context().signal.aborted, false);
         await rpc({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
-        expect((await pendingCall).status).toBe(202);
+        assert.equal((await pendingCall).status, 202);
       });
 
       it("cancels only the requesting session and leaves later calls available", async () => {
@@ -751,11 +763,11 @@ describe("lumine-mcp", () => {
           undefined,
           otherSession,
         );
-        expect(context().signal.aborted).toBeFalse();
+        assert.equal(context().signal.aborted, false);
         await rpc({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
-        expect((await pendingCall).status).toBe(202);
-        expect(context().signal.aborted).toBeTrue();
-        expect((await rpc({ jsonrpc: "2.0", id: 4, method: "ping" })).status).toBe(200);
+        assert.equal((await pendingCall).status, 202);
+        assert.equal(context().signal.aborted, true);
+        assert.equal((await rpc({ jsonrpc: "2.0", id: 4, method: "ping" })).status, 200);
       });
 
       it("aborts observation when its HTTP caller disconnects", async () => {
@@ -775,9 +787,10 @@ describe("lumine-mcp", () => {
         bridgeApi.setExternalTools(
           new Map([["WaitSpec", { name: "WaitSpec", execute: () => ({ generation: "new" }) }]]),
         );
-        expect((await pendingCall).status).toBe(202);
-        expect(context().signal.aborted).toBeTrue();
-        expect((await (await rpc(waitCall(3))).json()).result.structuredContent.generation).toBe(
+        assert.equal((await pendingCall).status, 202);
+        assert.equal(context().signal.aborted, true);
+        assert.equal(
+          (await (await rpc(waitCall(3))).json()).result.structuredContent.generation,
           "new",
         );
       });
@@ -790,9 +803,9 @@ describe("lumine-mcp", () => {
           method: "DELETE",
           headers: { ...auth, "Mcp-Session-Id": session },
         });
-        expect(response.status).toBe(204);
-        expect((await pendingCall).status).toBe(202);
-        expect(context().signal.aborted).toBeTrue();
+        assert.equal(response.status, 204);
+        assert.equal((await pendingCall).status, 202);
+        assert.equal(context().signal.aborted, true);
       });
     });
 
@@ -802,7 +815,7 @@ describe("lumine-mcp", () => {
       ]);
 
       const { tools } = await (await get("/tools")).json();
-      expect(tools.map((tool) => tool.name)).not.toContain("ConnectToLumine");
+      assert.ok(!tools.map((tool) => tool.name).includes("ConnectToLumine"));
       disposable.dispose();
     });
 
@@ -849,7 +862,7 @@ describe("lumine-mcp", () => {
       const spawnServer = (env = {}) => {
         const child = require("child_process").spawn(
           process.execPath,
-          [path.join(__dirname, "..", "lib", "server.js")],
+          [path.join(__dirname, "../..", "lib", "server.js")],
           {
             env: {
               ...process.env,
@@ -952,16 +965,21 @@ describe("lumine-mcp", () => {
         });
         await conditionPromise(() => context);
         const pingId = nextId++;
-        expect((await ask({ jsonrpc: "2.0", id: pingId, method: "ping" })).id).toBe(pingId);
+        assert.equal((await ask({ jsonrpc: "2.0", id: pingId, method: "ping" })).id, pingId);
         tell({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: waitId } });
         await conditionPromise(() => context.signal.aborted);
         const listing = await ask({ jsonrpc: "2.0", id: nextId++, method: "tools/list" });
-        expect(listing.result.tools.some((tool) => tool.name === "WaitSpec")).toBeTrue();
-        expect(lines.some((message) => message.id === waitId)).toBeFalse();
+        assert.equal(
+          listing.result.tools.some((tool) => tool.name === "WaitSpec"),
+          true,
+        );
+        assert.equal(
+          lines.some((message) => message.id === waitId),
+          false,
+        );
       });
 
       beforeEach(() => {
-        jasmine.useRealClock();
         lines = [];
         pending = [];
         notifications = [];
@@ -974,28 +992,31 @@ describe("lumine-mcp", () => {
       afterEach(() => stopServer());
 
       it("answers initialize exactly as the bridge does", async () => {
-        expect(await ask(INITIALIZE)).toEqual(await overHttp(INITIALIZE));
+        assert.deepEqual(await ask(INITIALIZE), await overHttp(INITIALIZE));
       });
 
       it("starts disconnected with only ConnectToLumine", async () => {
         await initializeShim();
         const answer = await ask({ jsonrpc: "2.0", id: 2, method: "tools/list" });
 
-        expect(answer.result.tools.map((tool) => tool.name)).toEqual(["ConnectToLumine"]);
-        expect(authorizationNotification()).toBeUndefined();
+        assert.deepEqual(
+          answer.result.tools.map((tool) => tool.name),
+          ["ConnectToLumine"],
+        );
+        assert.equal(authorizationNotification(), undefined);
       });
 
       it("uses the terminal port only as the default for an approved connection", async () => {
         await initializeShim();
         const connected = await connectShim();
-        expect(connected.result.isError).toBe(false);
-        expect(connected.result.content[0].text).toContain(String(bridge.port));
+        assert.equal(connected.result.isError, false);
+        assert.ok(connected.result.content[0].text.includes(String(bridge.port)));
 
         const answer = await ask({ jsonrpc: "2.0", id: 3, method: "tools/list" });
         const names = answer.result.tools.map((tool) => tool.name);
-        expect(names[0]).toBe("ConnectToLumine");
-        expect(names).toContain("GetActiveEditor");
-        expect(JSON.stringify(lines)).not.toContain(bridge.token);
+        assert.equal(names[0], "ConnectToLumine");
+        assert.ok(names.includes("GetActiveEditor"));
+        assert.ok(!JSON.stringify(lines).includes(bridge.token));
       });
 
       it("requires an explicit port without the terminal environment", async () => {
@@ -1008,11 +1029,11 @@ describe("lumine-mcp", () => {
           method: "tools/call",
           params: { name: "ConnectToLumine", arguments: {} },
         });
-        expect(missing.result.isError).toBe(true);
-        expect(authorizationNotification()).toBeUndefined();
+        assert.equal(missing.result.isError, true);
+        assert.equal(authorizationNotification(), undefined);
 
         const connected = await connectShim({ port: bridge.port });
-        expect(connected.result.isError).toBe(false);
+        assert.equal(connected.result.isError, false);
       });
 
       it("keeps the current window when a switch is denied", async () => {
@@ -1022,9 +1043,9 @@ describe("lumine-mcp", () => {
           await connectShim();
           const denied = await connectShim({ port: otherBridge.port, allow: false });
 
-          expect(denied.result.isError).toBe(true);
+          assert.equal(denied.result.isError, true);
           const answer = await ask({ jsonrpc: "2.0", id: 5, method: "tools/list" });
-          expect(answer.result.tools.map((tool) => tool.name)).toContain("GetActiveEditor");
+          assert.ok(answer.result.tools.map((tool) => tool.name).includes("GetActiveEditor"));
         } finally {
           await bridgeApi.stopBridge(otherBridge);
         }
@@ -1036,7 +1057,7 @@ describe("lumine-mcp", () => {
           await initializeShim();
           await connectShim();
           const switched = await connectShim({ port: otherBridge.port });
-          expect(switched.result.content[0].text).toContain("Switched");
+          assert.ok(switched.result.content[0].text.includes("Switched"));
 
           await waitForNotification("notifications/tools/list_changed");
           const changed = waitForNotification("notifications/tools/list_changed");
@@ -1045,7 +1066,10 @@ describe("lumine-mcp", () => {
           await changed;
 
           const answer = await ask({ jsonrpc: "2.0", id: 6, method: "tools/list" });
-          expect(answer.result.tools.map((tool) => tool.name)).toEqual(["ConnectToLumine"]);
+          assert.deepEqual(
+            answer.result.tools.map((tool) => tool.name),
+            ["ConnectToLumine"],
+          );
         } finally {
           if (otherBridge) await bridgeApi.stopBridge(otherBridge);
         }
@@ -1060,7 +1084,7 @@ describe("lumine-mcp", () => {
         bridgeApi.setExternalTools(
           new Map([["SpecTool", { name: "SpecTool", execute: () => null }]]),
         );
-        expect(await relayed).toEqual({
+        assert.deepEqual(await relayed, {
           jsonrpc: "2.0",
           method: "notifications/tools/list_changed",
         });
@@ -1068,7 +1092,7 @@ describe("lumine-mcp", () => {
 
       it("answers ping without selecting a window", async () => {
         const answer = await ask({ jsonrpc: "2.0", id: 3, method: "ping" });
-        expect(answer).toEqual({ jsonrpc: "2.0", id: 3, result: {} });
+        assert.deepEqual(answer, { jsonrpc: "2.0", id: 3, result: {} });
       });
 
       it("answers every message of a batch", async () => {
@@ -1076,7 +1100,7 @@ describe("lumine-mcp", () => {
           { jsonrpc: "2.0", id: 4, method: "ping" },
           { jsonrpc: "2.0", id: 5, method: "ping" },
         ]);
-        expect(answer).toEqual([
+        assert.deepEqual(answer, [
           { jsonrpc: "2.0", id: 4, result: {} },
           { jsonrpc: "2.0", id: 5, result: {} },
         ]);
@@ -1084,18 +1108,18 @@ describe("lumine-mcp", () => {
 
       it("says nothing back to a notification", async () => {
         tell({ jsonrpc: "2.0", method: "notifications/initialized" });
-        expect(await ask({ jsonrpc: "2.0", id: 6, method: "ping" })).toEqual({
+        assert.deepEqual(await ask({ jsonrpc: "2.0", id: 6, method: "ping" }), {
           jsonrpc: "2.0",
           id: 6,
           result: {},
         });
-        expect(lines.length).toBe(1);
+        assert.equal(lines.length, 1);
       });
 
       it("reports a malformed line without asking the bridge", async () => {
         const answer = new Promise((resolve) => pending.push(resolve));
         server.stdin.write("not json\n");
-        expect((await answer).error.code).toBe(-32700);
+        assert.equal((await answer).error.code, -32700);
       });
 
       it("cancels a pending approval when the MCP host exits", async () => {

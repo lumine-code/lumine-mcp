@@ -36,7 +36,7 @@ jobs:
         run: npm pack --dry-run
 
   integration:
-    # Run the Jasmine spec suite inside a real Lumine build; the specs exercise
+    # Run Node integration tests inside a real Lumine build; the specs exercise
     # the editor runtime (text editors, modal panels, and command dispatch).
     name: Lumine integration specs on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -49,7 +49,6 @@ jobs:
       run:
         shell: bash
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true"
       TEMP: ${{ github.workspace }}/lumine-mcp-spec-tmp
       TMP: ${{ github.workspace }}/lumine-mcp-spec-tmp
@@ -80,6 +79,9 @@ jobs:
       - name: Install package dependencies
         working-directory: lumine-mcp
         run: npm ci --ignore-scripts
+      - name: Verify child process cancellation and stdio shutdown
+        working-directory: lumine-mcp
+        run: npm run test:unit
       - name: Install editor dependencies
         working-directory: lumine
         run: |
@@ -93,12 +95,12 @@ jobs:
         run: npm run build
       - name: Provision Jupyter integration peers
         run: node lumine/script/install-spec-packages.js --package lumine-mcp --home "$RUNNER_TEMP/lumine-mcp-spec-home" --github-env "$GITHUB_ENV"
-      - name: Run the Jasmine spec suite
+      - name: Run Node integration tests
         working-directory: lumine
         timeout-minutes: 20
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run --auto-servernum npm start -- --test ../lumine-mcp/spec
+            xvfb-run --auto-servernum node script/test-renderer.js ../lumine-mcp/test/integration
           else
-            npm start -- --test ../lumine-mcp/spec
+            node script/test-renderer.js ../lumine-mcp/test/integration
           fi

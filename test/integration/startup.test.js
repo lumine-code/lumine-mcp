@@ -1,9 +1,11 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 describe("MCP tool registration at startup", () => {
   it("registers and revokes tools without loading the HTTP bridge", () => {
-    const root = path.dirname(__dirname);
+    const root = path.resolve(__dirname, "../..");
     const eventKit = require.resolve("@lumine-code/event-kit", {
       paths: [lumine.application.getResourcePath()],
     });
@@ -57,9 +59,7 @@ describe("MCP tool registration at startup", () => {
         timeout: 20000,
       },
     );
-    expect(result.error).toBeUndefined();
-    expect(result.status)
-      .withContext(result.stderr || result.stdout)
-      .toBe(0);
+    assert.equal(result.error, undefined);
+    assert.ok(result.status === 0, result.stderr || result.stdout);
   });
 });

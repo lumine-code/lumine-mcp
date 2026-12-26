@@ -1,23 +1,23 @@
+const { beforeEach, describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 
 // Full-suite replay also blocks launchers used by independently loaded peers.
-jasmine.getEnv().allowRespy(true);
-beforeEach(() => {
+beforeEach((t) => {
   for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-    spyOn(lumine.shell, method).and.resolveTo();
-  spyOn(lumine.application, "openWindow").and.resolveTo();
+    t.mock.method(lumine.shell, method, async () => {});
+  t.mock.method(lumine.application, "openWindow", async () => {});
 });
 
 describe("MCP client registration with a multiline TOML array", () => {
   let main, registrar, root, configPath, temporary, serverPath, invalidSnapshots;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     lumine.config.set("lumine-mcp.autoStart", false);
     await (
       await lumine.packages.activatePackage("language-toml")
@@ -38,11 +38,11 @@ describe("MCP client registration with a multiline TOML array", () => {
       temporaryDirectory: temporary,
       activeDirectory: () => root,
       serverPath,
-      confirm: jasmine.createSpy("private confirmation").and.resolveTo(1),
+      confirm: t.mock.fn(async () => 1),
       notify: {
-        error: jasmine.createSpy("registration error"),
-        success: jasmine.createSpy("registration success"),
-        warning: jasmine.createSpy("registration warning"),
+        error: t.mock.fn(),
+        success: t.mock.fn(),
+        warning: t.mock.fn(),
       },
       // The CLI boundary reads only this owned file. Real Core's TOML parser
       // validates every read; no user CLI, client config, or bridge is started.
@@ -56,9 +56,9 @@ describe("MCP client registration with a multiline TOML array", () => {
         const editor = lumine.workspace.buildTextEditor();
         try {
           editor.setText(contents);
-          expect(lumine.grammars.assignLanguageMode(editor, "source.toml")).toBe(true);
-          expect(await editor.whenGrammarSettled()).toBe(true);
-          expect(editor.getGrammar().scopeName).toBe("source.toml");
+          assert.equal(lumine.grammars.assignLanguageMode(editor, "source.toml"), true);
+          assert.equal(await editor.whenGrammarSettled(), true);
+          assert.equal(editor.getGrammar().scopeName, "source.toml");
           if (editor.getBuffer().getLanguageMode().tree.rootNode.hasError) {
             invalidSnapshots.push(contents);
             return { code: 1, stdout: "", stderr: "Invalid TOML configuration" };
@@ -97,7 +97,7 @@ describe("MCP client registration with a multiline TOML array", () => {
     main = registrar = root = configPath = temporary = serverPath = invalidSnapshots = null;
   });
 
-  async function registerWithArray(array) {
+  async function registerWithArray(t, array) {
     const prefix = 'theme = "dark"\n\n[mcp_servers.lumine]\n';
     const suffix = '\n[projects.example]\ntrust_level = "trusted"\n';
     fs.writeFileSync(
@@ -106,26 +106,30 @@ describe("MCP client registration with a multiline TOML array", () => {
         `command = "node"\nargs = [${JSON.stringify(serverPath)}]\nenv_vars = ${array}` +
         suffix,
     );
-    spyOn(registrar, "register").and.callThrough();
+    t.mock.method(registrar, "register");
     lumine.commands.dispatch(lumine.workspace.getElement(), "lumine-mcp:register-to-codex");
-    expect(registrar.register).toHaveBeenCalledTimes(1);
-    const result = await registrar.register.calls.mostRecent().returnValue;
-    expect(invalidSnapshots).toEqual([]);
-    expect(result).withContext(JSON.stringify(registrar.notify.error.calls.allArgs())).toBe(true);
-    expect(registrar.notify.error).not.toHaveBeenCalled();
+    assert.equal(registrar.register.mock.callCount(), 1);
+    const result = await registrar.register.mock.calls.at(-1).result;
+    assert.deepEqual(invalidSnapshots, []);
+    assert.equal(
+      result,
+      true,
+      JSON.stringify(registrar.notify.error.mock.calls.map((call) => call.arguments)),
+    );
+    assert.equal(registrar.notify.error.mock.callCount(), 0);
     const current = fs.readFileSync(configPath, "utf8");
-    expect(current.startsWith(prefix)).toBe(true);
-    expect(current.endsWith(suffix)).toBe(true);
-    expect(current).toContain('env_vars = ["EXISTING", "LUMINE_BRIDGE_PORT"]');
-    expect(current).toContain("tool_timeout_sec = 75");
-    expect(registrar.confirm).not.toHaveBeenCalled();
+    assert.equal(current.startsWith(prefix), true);
+    assert.equal(current.endsWith(suffix), true);
+    assert.ok(current.includes('env_vars = ["EXISTING", "LUMINE_BRIDGE_PORT"]'));
+    assert.ok(current.includes("tool_timeout_sec = 75"));
+    assert.equal(registrar.confirm.mock.callCount(), 0);
   }
 
-  it("updates a valid multiline array without leaving invalid continuation text", async () => {
-    await registerWithArray('[\n  "EXISTING", # a closing ] in a comment\n]');
+  it("updates a valid multiline array without leaving invalid continuation text", async (t) => {
+    await registerWithArray(t, '[\n  "EXISTING", # a closing ] in a comment\n]');
   });
 
-  it("preserves the ordinary single-line array and unrelated sections", async () => {
-    await registerWithArray('["EXISTING"]');
+  it("preserves the ordinary single-line array and unrelated sections", async (t) => {
+    await registerWithArray(t, '["EXISTING"]');
   });
 });

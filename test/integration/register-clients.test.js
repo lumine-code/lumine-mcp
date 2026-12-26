@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -8,7 +10,7 @@ const {
   codexEntryMatches,
   parseClaudeEntry,
   patchCodexToml,
-} = require("../lib/register-clients");
+} = require("../../lib/register-clients");
 
 describe("lumine-mcp client registration", () => {
   const serverPath = path.resolve("C:/Lumine packages/lumine-mcp/lib/server.js");
@@ -98,18 +100,18 @@ describe("lumine-mcp client registration", () => {
     throw new Error(`Unexpected process: ${command} ${args.join(" ")}`);
   };
 
-  beforeEach(() => {
+  beforeEach((t) => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-mcp-register-spec-"));
     codexHome = path.join(root, "codex");
     claudeHome = path.join(root, "claude");
     fs.mkdirSync(codexHome);
     fs.mkdirSync(claudeHome);
     notifications = {
-      error: jasmine.createSpy("error"),
-      success: jasmine.createSpy("success"),
-      warning: jasmine.createSpy("warning"),
+      error: t.mock.fn(),
+      success: t.mock.fn(),
+      warning: t.mock.fn(),
     };
-    confirmations = jasmine.createSpy("confirm").and.resolveTo(0);
+    confirmations = t.mock.fn(async () => 0);
     calls = [];
     state = {
       activeClaudeScope: "User config (available in all your projects)",
@@ -134,25 +136,28 @@ describe("lumine-mcp client registration", () => {
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
   it("keeps the six package commands in one flat menu", () => {
-    const menu = require("../menus/main.json").menu.find((item) => item.label === "Packages")
+    const menu = require("../../menus/main.json").menu.find((item) => item.label === "Packages")
       .submenu[0].submenu;
-    expect(menu.length).toBe(6);
-    expect(menu.some((item) => item.type === "separator" || item.submenu)).toBe(false);
-    expect(menu.map((item) => item.command)).toContain("lumine-mcp:register-to-claude");
-    expect(menu.map((item) => item.command)).toContain("lumine-mcp:register-to-codex");
+    assert.equal(menu.length, 6);
+    assert.equal(
+      menu.some((item) => item.type === "separator" || item.submenu),
+      false,
+    );
+    assert.ok(menu.map((item) => item.command).includes("lumine-mcp:register-to-claude"));
+    assert.ok(menu.map((item) => item.command).includes("lumine-mcp:register-to-codex"));
   });
 
   it("parses and compares Claude Code's user entry", () => {
     const entry = parseClaudeEntry(
       claudeOutput({ type: "stdio", command: "node", args: [serverPath] }),
     );
-    expect(claudeEntryMatches(entry, serverPath, "win32")).toBe(true);
+    assert.equal(claudeEntryMatches(entry, serverPath, "win32"), true);
   });
 
   it("registers Claude Code at user scope without persisting a port", async () => {
-    expect(await registrar.register("claude")).toBe(true);
+    assert.equal(await registrar.register("claude"), true);
     const add = calls.find((call) => call.command === "claude" && call.args[1] === "add");
-    expect(add.args).toEqual([
+    assert.deepEqual(add.args, [
       "mcp",
       "add",
       "--scope",
@@ -164,23 +169,29 @@ describe("lumine-mcp client registration", () => {
       "node",
       serverPath,
     ]);
-    expect(JSON.stringify(add)).not.toContain("LUMINE_BRIDGE_PORT");
-    expect(confirmations).not.toHaveBeenCalled();
-    expect(notifications.success).toHaveBeenCalled();
+    assert.ok(!JSON.stringify(add).includes("LUMINE_BRIDGE_PORT"));
+    assert.equal(confirmations.mock.callCount(), 0);
+    assert.ok(notifications.success.mock.callCount() > 0);
   });
 
   it("does nothing when Claude Code already has the canonical entry", async () => {
     state.claudeEntry = { type: "stdio", command: "node", args: [serverPath] };
-    expect(await registrar.register("claude")).toBe(true);
-    expect(calls.some((call) => call.args[1] === "add")).toBe(false);
-    expect(confirmations).not.toHaveBeenCalled();
+    assert.equal(await registrar.register("claude"), true);
+    assert.equal(
+      calls.some((call) => call.args[1] === "add"),
+      false,
+    );
+    assert.equal(confirmations.mock.callCount(), 0);
   });
 
   it("honors Cancel before replacing a different Claude Code entry", async () => {
     state.claudeEntry = { type: "stdio", command: "other", args: ["server"] };
-    confirmations.and.resolveTo(1);
-    expect(await registrar.register("claude")).toBe(false);
-    expect(calls.some((call) => call.args[1] === "remove")).toBe(false);
+    confirmations.mock.mockImplementation(async () => 1);
+    assert.equal(await registrar.register("claude"), false);
+    assert.equal(
+      calls.some((call) => call.args[1] === "remove"),
+      false,
+    );
   });
 
   it("replaces a different Claude Code entry only after confirmation", async () => {
@@ -189,36 +200,39 @@ describe("lumine-mcp client registration", () => {
       path.join(claudeHome, ".claude.json"),
       JSON.stringify({ keep: true, mcpServers: { lumine: state.claudeEntry } }),
     );
-    expect(await registrar.register("claude")).toBe(true);
-    expect(confirmations).toHaveBeenCalled();
-    expect(calls.some((call) => call.args[1] === "remove")).toBe(true);
-    expect(state.claudeEntry.command).toBe("node");
+    assert.equal(await registrar.register("claude"), true);
+    assert.ok(confirmations.mock.callCount() > 0);
+    assert.equal(
+      calls.some((call) => call.args[1] === "remove"),
+      true,
+    );
+    assert.equal(state.claudeEntry.command, "node");
   });
 
   it("warns when a project Claude entry shadows the user registration", async () => {
     state.activeClaudeScope = "Local config";
-    expect(await registrar.register("claude")).toBe(true);
-    expect(notifications.warning).toHaveBeenCalled();
+    assert.equal(await registrar.register("claude"), true);
+    assert.ok(notifications.warning.mock.callCount() > 0);
   });
 
   it("preserves unrelated Codex TOML while adding the required fields", () => {
     const source = `theme = "dark"\r\n\r\n[mcp_servers.lumine]\r\ncommand = "node"\r\nargs = ["server.js"]\r\n\r\n[other]\r\nvalue = 1\r\n`;
     const patched = patchCodexToml(source, ["EXISTING"]);
-    expect(patched).toContain('theme = "dark"\r\n');
-    expect(patched).toContain('env_vars = ["EXISTING", "LUMINE_BRIDGE_PORT"]\r\n');
-    expect(patched).toContain("tool_timeout_sec = 75\r\n");
-    expect(patched).toContain("[other]\r\nvalue = 1\r\n");
+    assert.ok(patched.includes('theme = "dark"\r\n'));
+    assert.ok(patched.includes('env_vars = ["EXISTING", "LUMINE_BRIDGE_PORT"]\r\n'));
+    assert.ok(patched.includes("tool_timeout_sec = 75\r\n"));
+    assert.ok(patched.includes("[other]\r\nvalue = 1\r\n"));
   });
 
   it("registers Codex globally and patches only its generated entry", async () => {
-    expect(await registrar.register("codex")).toBe(true);
+    assert.equal(await registrar.register("codex"), true);
     const config = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
-    expect(config).toContain('theme = "dark"');
-    expect(config).toContain('command = "node"');
-    expect(config).toContain('env_vars = ["LUMINE_BRIDGE_PORT"]');
-    expect(config).toContain("tool_timeout_sec = 75");
-    expect(config).not.toContain("TOKEN");
-    expect(confirmations).not.toHaveBeenCalled();
+    assert.ok(config.includes('theme = "dark"'));
+    assert.ok(config.includes('command = "node"'));
+    assert.ok(config.includes('env_vars = ["LUMINE_BRIDGE_PORT"]'));
+    assert.ok(config.includes("tool_timeout_sec = 75"));
+    assert.ok(!config.includes("TOKEN"));
+    assert.equal(confirmations.mock.callCount(), 0);
   });
 
   it("repairs an incomplete canonical Codex entry without replacing it", async () => {
@@ -227,10 +241,13 @@ describe("lumine-mcp client registration", () => {
       path.join(codexHome, "config.toml"),
       `[mcp_servers.lumine]\ncommand = "node"\nargs = [${JSON.stringify(serverPath)}]\nenabled = false\n`,
     );
-    expect(await registrar.register("codex")).toBe(true);
-    expect(calls.some((call) => call.command === "codex" && call.args[1] === "add")).toBe(false);
-    expect(fs.readFileSync(path.join(codexHome, "config.toml"), "utf8")).toContain(
-      "enabled = false",
+    assert.equal(await registrar.register("codex"), true);
+    assert.equal(
+      calls.some((call) => call.command === "codex" && call.args[1] === "add"),
+      false,
+    );
+    assert.ok(
+      fs.readFileSync(path.join(codexHome, "config.toml"), "utf8").includes("enabled = false"),
     );
   });
 
@@ -240,9 +257,12 @@ describe("lumine-mcp client registration", () => {
       path.join(codexHome, "config.toml"),
       '[mcp_servers.lumine]\ncommand = "other"\n',
     );
-    confirmations.and.resolveTo(1);
-    expect(await registrar.register("codex")).toBe(false);
-    expect(calls.some((call) => call.command === "codex" && call.args[1] === "add")).toBe(false);
+    confirmations.mock.mockImplementation(async () => 1);
+    assert.equal(await registrar.register("codex"), false);
+    assert.equal(
+      calls.some((call) => call.command === "codex" && call.args[1] === "add"),
+      false,
+    );
   });
 
   it("recognizes a complete Codex entry", () => {
@@ -255,8 +275,8 @@ describe("lumine-mcp client registration", () => {
         env_vars: ["LUMINE_BRIDGE_PORT", "OTHER"],
       },
     };
-    expect(codexEntryMatches(entry, serverPath, "win32")).toBe(true);
-    expect(codexEntryComplete(entry)).toBe(true);
+    assert.equal(codexEntryMatches(entry, serverPath, "win32"), true);
+    assert.equal(codexEntryComplete(entry), true);
   });
 
   it("restores Codex config when post-write verification fails", async () => {
@@ -264,18 +284,24 @@ describe("lumine-mcp client registration", () => {
     fs.writeFileSync(path.join(codexHome, "config.toml"), original);
     state.codexVerifyFails = true;
 
-    expect(await registrar.register("codex")).toBe(false);
-    expect(fs.readFileSync(path.join(codexHome, "config.toml"), "utf8")).toBe(original);
-    expect(notifications.error).toHaveBeenCalled();
+    assert.equal(await registrar.register("codex"), false);
+    assert.equal(fs.readFileSync(path.join(codexHome, "config.toml"), "utf8"), original);
+    assert.ok(notifications.error.mock.callCount() > 0);
   });
 
-  it("coalesces parallel registration commands for one client", () => {
+  it("coalesces parallel registration commands for one client", (t) => {
     let resolve;
     const pending = new Promise((done) => (resolve = done));
-    spyOn(registrar, "perform").and.returnValue(pending);
+    t.mock.method(
+      registrar,
+      "perform",
+      ((value) => () => {
+        return value;
+      })(pending),
+    );
     const first = registrar.register("codex");
     const second = registrar.register("codex");
-    expect(second).toBe(first);
+    assert.equal(second, first);
     resolve(true);
   });
 
@@ -285,8 +311,8 @@ describe("lumine-mcp client registration", () => {
       error.code = "ENOENT";
       throw error;
     };
-    expect(await registrar.register("codex")).toBe(false);
-    expect(notifications.error).toHaveBeenCalled();
-    expect(fs.existsSync(path.join(codexHome, "config.toml"))).toBe(false);
+    assert.equal(await registrar.register("codex"), false);
+    assert.ok(notifications.error.mock.callCount() > 0);
+    assert.equal(fs.existsSync(path.join(codexHome, "config.toml")), false);
   });
 });

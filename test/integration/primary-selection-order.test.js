@@ -1,18 +1,20 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("MCP primary selection ordering", () => {
   let editor, tools;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.returnValue(Promise.resolve());
-    spyOn(lumine.application, "openWindow").and.returnValue(Promise.resolve());
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     lumine.config.set("lumine-mcp.autoStart", false);
     const pack = await lumine.packages.activatePackage("lumine-mcp");
     ({ tools } = require(path.join(pack.path, "lib/tools")));
     editor = await lumine.workspace.open();
     editor.setText("alpha\nbeta\ngamma\n");
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -38,12 +40,12 @@ describe("MCP primary selection ordering", () => {
     ]);
     const primary = editor.getLastSelection();
     const result = tools.GetSelections.execute();
-    expect(result.length).toBe(2);
+    assert.equal(result.length, 2);
     const range = primary.getBufferRange();
-    expect(result[0].range.start).toEqual({ row: range.start.row, column: range.start.column });
-    expect(result[0].range.end).toEqual({ row: range.end.row, column: range.end.column });
-    expect(result[0].text).toBe("mm");
-    expect(result[1].text).toBe("lp");
+    assert.deepEqual(result[0].range.start, { row: range.start.row, column: range.start.column });
+    assert.deepEqual(result[0].range.end, { row: range.end.row, column: range.end.column });
+    assert.equal(result[0].text, "mm");
+    assert.equal(result[1].text, "lp");
   });
 
   it("makes the first supplied selection the actual primary without mutating the input", () => {
@@ -51,21 +53,22 @@ describe("MCP primary selection ordering", () => {
       Object.freeze({ start: { row: 1, column: 1 }, end: { row: 1, column: 3 } }),
       Object.freeze({ start: { row: 2, column: 2 }, end: { row: 2, column: 4 } }),
     ]);
-    expect(tools.SetSelections.execute({ selections })).toEqual({ set: true, count: 2 });
-    expect(editor.getLastSelection().getBufferRange().serialize()).toEqual([
+    assert.deepEqual(tools.SetSelections.execute({ selections }), { set: true, count: 2 });
+    assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
       [1, 1],
       [1, 3],
     ]);
-    expect(editor.getLastSelection().getText()).toBe("et");
-    expect(selections[0].start).toEqual({ row: 1, column: 1 });
+    assert.equal(editor.getLastSelection().getText(), "et");
+    assert.deepEqual(selections[0].start, { row: 1, column: 1 });
   });
 
   it("keeps ordinary single-cursor behavior", () => {
-    expect(tools.SetSelections.execute({ selections: [{ start: { row: 1, column: 2 } }] })).toEqual(
+    assert.deepEqual(
+      tools.SetSelections.execute({ selections: [{ start: { row: 1, column: 2 } }] }),
       { set: true, count: 1 },
     );
-    expect(editor.getCursorBufferPosition().serialize()).toEqual([1, 2]);
-    expect(tools.GetSelections.execute()).toEqual([
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
+    assert.deepEqual(tools.GetSelections.execute(), [
       {
         text: "",
         isEmpty: true,

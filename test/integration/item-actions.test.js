@@ -1,8 +1,10 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("lumine-mcp item actions", () => {
   let view;
 
   beforeEach(async () => {
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     // Keep the bridge from grabbing a real port on activation.
     lumine.config.set("lumine-mcp.autoStart", false);
     const activation = lumine.packages.activatePackage("lumine-mcp");
@@ -22,10 +24,10 @@ describe("lumine-mcp item actions", () => {
     view.selectList.setItems([tool]);
     const actions = view.selectList.getAvailableActions();
     const byCommand = new Map(actions.map((action) => [action.command, action]));
-    expect(view.selectList.supportsKeepOpen()).toBe(false);
-    expect(byCommand.has("select-list:toggle-keep-open")).toBe(false);
+    assert.equal(view.selectList.supportsKeepOpen(), false);
+    assert.equal(byCommand.has("select-list:toggle-keep-open"), false);
 
-    expect([...byCommand.keys()].sort()).toEqual([
+    assert.deepEqual([...byCommand.keys()].sort(), [
       "lumine-mcp:disable-all",
       "lumine-mcp:enable-all",
       "lumine-mcp:reset-defaults",
@@ -34,72 +36,75 @@ describe("lumine-mcp item actions", () => {
     ]);
 
     const toggleSelected = byCommand.get("lumine-mcp:toggle-selected-tool");
-    expect(toggleSelected.name).toBe("Toggle Selected Tool");
-    expect(toggleSelected.description).toBe(
+    assert.equal(toggleSelected.name, "Toggle Selected Tool");
+    assert.equal(
+      toggleSelected.description,
       "Enable or disable the selected tool, keeping the list open.",
     );
-    expect(toggleSelected.primary).toBe(true);
-    expect(toggleSelected.context).toBe("item");
+    assert.equal(toggleSelected.primary, true);
+    assert.equal(toggleSelected.context, "item");
 
     const toggleMode = byCommand.get("lumine-mcp:toggle-mode");
-    expect(toggleMode.name).toBe("Toggle Mode");
-    expect(toggleMode.description).toBe(
+    assert.equal(toggleMode.name, "Toggle Mode");
+    assert.equal(
+      toggleMode.description,
       "Decide whether a tool arriving later is on or off by default.",
     );
-    expect(toggleMode.keystrokes).toEqual(["alt-enter"]);
-    expect(byCommand.get("lumine-mcp:enable-all").keystrokes).toEqual(["alt-="]);
-    expect(byCommand.get("lumine-mcp:disable-all").keystrokes).toEqual(["alt--"]);
-    expect(byCommand.get("lumine-mcp:reset-defaults").keystrokes).toEqual(["alt-0"]);
+    assert.deepEqual(toggleMode.keystrokes, ["alt-enter"]);
+    assert.deepEqual(byCommand.get("lumine-mcp:enable-all").keystrokes, ["alt-="]);
+    assert.deepEqual(byCommand.get("lumine-mcp:disable-all").keystrokes, ["alt--"]);
+    assert.deepEqual(byCommand.get("lumine-mcp:reset-defaults").keystrokes, ["alt-0"]);
     for (const command of [
       "lumine-mcp:enable-all",
       "lumine-mcp:disable-all",
       "lumine-mcp:reset-defaults",
       "lumine-mcp:toggle-mode",
     ]) {
-      expect(byCommand.get(command).context).toBe("dialog");
+      assert.equal(byCommand.get(command).context, "dialog");
     }
-    expect(view.selectList.getItemId(tool)).toBe(tool.name);
+    assert.equal(view.selectList.getItemId(tool), tool.name);
 
     // Every action explains itself with more than a restated title.
     for (const action of actions) {
-      expect(action.description).toBeTruthy();
+      assert.ok(action.description);
     }
 
     // Chrome and global commands stay out.
-    expect(byCommand.has("core:confirm")).toBe(false);
-    expect(byCommand.has("select-list:actions")).toBe(false);
-    expect(byCommand.has("lumine-mcp:toggle-tools")).toBe(false);
+    assert.equal(byCommand.has("core:confirm"), false);
+    assert.equal(byCommand.has("select-list:actions"), false);
+    assert.equal(byCommand.has("lumine-mcp:toggle-tools"), false);
   });
 
   it("hides the item action when no tool is selected", () => {
     view.selectList.setItems([]);
 
-    expect(
+    assert.deepEqual(
       view.selectList
         .getAvailableActions()
         .map((action) => action.command)
         .sort(),
-    ).toEqual([
-      "lumine-mcp:disable-all",
-      "lumine-mcp:enable-all",
-      "lumine-mcp:reset-defaults",
-      "lumine-mcp:toggle-mode",
-    ]);
+      [
+        "lumine-mcp:disable-all",
+        "lumine-mcp:enable-all",
+        "lumine-mcp:reset-defaults",
+        "lumine-mcp:toggle-mode",
+      ],
+    );
   });
 
-  it("shows the actions as a flow step and runs one against the master list", async () => {
+  it("shows the actions as a flow step and runs one against the master list", async (t) => {
     view.getTools = () => [{ name: "ReadText", description: "Read an open editor." }];
     view.selectListHost.show();
 
     await view.selectListHost.showActions();
 
-    expect(lumine.workspace.getModalTrail()).toEqual(["MCP Tools", "Actions"]);
+    assert.deepEqual(lumine.workspace.getModalTrail(), ["MCP Tools", "Actions"]);
 
-    const spy = spyOn(view, "toggleMode");
+    const spy = t.mock.method(view, "toggleMode", () => {});
     lumine.workspace.popModal();
     await view.selectList.runAction("lumine-mcp:toggle-mode");
 
-    expect(spy).toHaveBeenCalled();
-    expect(view.selectListHost.isVisible()).toBeTruthy();
+    assert.ok(spy.mock.callCount() > 0);
+    assert.ok(view.selectListHost.isVisible());
   });
 });
