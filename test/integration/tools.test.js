@@ -170,9 +170,7 @@ describe("lumine-mcp builtin tools", () => {
       t.mock.method(
         window,
         "showSaveDialog",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })({ filePath: destination }),
+        globalThis.mockResult.resolve({ filePath: destination }),
       );
       assert.deepEqual(await run("CloseFile", { save: true }), { closed: true, path: destination });
       assert.equal(editor.isDestroyed(), true);

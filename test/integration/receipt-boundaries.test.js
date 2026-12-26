@@ -140,9 +140,7 @@ describe("MCP native operation receipts and transport", () => {
     const dialog = t.mock.method(
       window,
       "showSaveDialog",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({
+      globalThis.mockResult.resolve({
         canceled: true,
       }),
     );
@@ -161,9 +159,7 @@ describe("MCP native operation receipts and transport", () => {
     t.mock.method(
       window,
       "showSaveDialog",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ filePath: destination }),
+      globalThis.mockResult.resolve({ filePath: destination }),
     );
     assert.deepEqual(await tools.executeTool("SaveFile"), {
       success: true,

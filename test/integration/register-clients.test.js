@@ -292,13 +292,7 @@ describe("lumine-mcp client registration", () => {
   it("coalesces parallel registration commands for one client", (t) => {
     let resolve;
     const pending = new Promise((done) => (resolve = done));
-    t.mock.method(
-      registrar,
-      "perform",
-      ((value) => () => {
-        return value;
-      })(pending),
-    );
+    t.mock.method(registrar, "perform", () => pending);
     const first = registrar.register("codex");
     const second = registrar.register("codex");
     assert.equal(second, first);
