@@ -111,11 +111,7 @@ describe("MCP client registration with a multiline TOML array", () => {
     assert.equal(registrar.register.mock.callCount(), 1);
     const result = await registrar.register.mock.calls.at(-1).result;
     assert.deepEqual(invalidSnapshots, []);
-    assert.equal(
-      result,
-      true,
-      JSON.stringify(registrar.notify.error.mock.calls.map((call) => call.arguments)),
-    );
+    assert.equal(result, true, JSON.stringify(globalThis.callArgs(registrar.notify.error)));
     assert.equal(registrar.notify.error.mock.callCount(), 0);
     const current = fs.readFileSync(configPath, "utf8");
     assert.equal(current.startsWith(prefix), true);

@@ -254,7 +254,7 @@ describe("MCP native operation receipts and transport", () => {
       client.end();
     });
     assert.equal(status, 500);
-    assert.ok(thrown.length === 0);
+    assert.equal(thrown.length, 0);
   });
 
   it("decodes a Unicode JSON value split inside its UTF8 code point on the native socket", async () => {

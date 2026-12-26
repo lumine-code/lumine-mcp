@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -94,12 +93,7 @@ describe("lumine-mcp", () => {
       const [button] = notification.getOptions().buttons;
       assert.equal(button.text, "Copy Port");
       button.onDidClick();
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          write.mock.calls,
-          [String(bridge.port)],
-        ),
-      );
+      globalThis.assertCalledWith(write, String(bridge.port));
 
       await mainModule.stopBridge();
     });

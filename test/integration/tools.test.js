@@ -188,7 +188,7 @@ describe("lumine-mcp builtin tools", () => {
       lumine.config.set("lumine-mcp.toolList", []);
       const answer = await run("CloseFile", { path: filePath.replace(/\\/g, "/") });
       assert.equal(answer.closed, true);
-      assert.ok(lumine.workspace.getTextEditors().length === 0);
+      assert.equal(lumine.workspace.getTextEditors().length, 0);
     });
   });
 
