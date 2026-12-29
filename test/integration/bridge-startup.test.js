@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const requestLoopback = require("./bridge-client");
 const { isDeepStrictEqual } = require("node:util");
 const http = require("node:http");
 
@@ -65,7 +66,7 @@ describe("MCP bridge port allocation", () => {
   }
 
   async function expectHealthy(bridge) {
-    const response = await fetch(`http://${bridge.host}:${bridge.port}/health`, {
+    const response = await requestLoopback(`http://${bridge.host}:${bridge.port}/health`, {
       signal: AbortSignal.timeout(3000),
     });
     assert.equal(response.status, 200);
@@ -166,7 +167,7 @@ describe("MCP bridge port allocation", () => {
       assert.equal(requested.filter((value) => value === 0).length, 1);
       assert.ok(port <= 65435);
       assert.equal(server.address().port, port);
-      const response = await fetch(`http://127.0.0.1:${port}/`, {
+      const response = await requestLoopback(`http://127.0.0.1:${port}/`, {
         signal: AbortSignal.timeout(3000),
       });
       assert.equal(await response.text(), "occupied");
@@ -192,7 +193,7 @@ describe("MCP bridge port allocation", () => {
 
     assert.ok(bridge.port > port);
     await expectHealthy(bridge);
-    const response = await fetch(`http://127.0.0.1:${port}/`, {
+    const response = await requestLoopback(`http://127.0.0.1:${port}/`, {
       signal: AbortSignal.timeout(3000),
     });
     assert.equal(await response.text(), "occupied");

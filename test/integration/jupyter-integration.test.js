@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const requestLoopback = require("./bridge-client");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -15,7 +16,7 @@ describe("Jupyter tools over the live MCP bridge", () => {
   }
 
   async function rpc(method, params = {}) {
-    const response = await fetch(`http://127.0.0.1:${bridge.port}/mcp`, {
+    const response = await requestLoopback(`http://127.0.0.1:${bridge.port}/mcp`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${bridge.token}`,

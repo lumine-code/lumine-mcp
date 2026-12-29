@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const requestLoopback = require("./bridge-client");
 const { startBridge, stopBridge, setExternalTools } = require("../../lib/bridge");
 
 // What the toggle list says and what the bridge serves are two answers to the
@@ -10,7 +11,7 @@ describe("lumine-mcp tool list", () => {
   let view, bridge, base, auth;
 
   const servedTools = async () => {
-    const response = await fetch(`${base}/tools`, { headers: auth });
+    const response = await requestLoopback(`${base}/tools`, { headers: auth });
     const { tools } = await response.json();
     return tools.map((tool) => tool.name).sort();
   };

@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const requestLoopback = require("./bridge-client");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -160,7 +161,7 @@ describe("lumine-mcp", () => {
       const url = `${base}${route}`;
       const method = options.method ?? "GET";
       try {
-        const response = await fetch(url, options);
+        const response = await requestLoopback(url, options);
         recentRequests.push({ url, method, status: response.status });
         if (recentRequests.length > 12) recentRequests.shift();
         return response;
@@ -192,23 +193,6 @@ describe("lumine-mcp", () => {
         method: "POST",
         headers: { ...auth, "Content-Type": "application/json" },
         body: typeof body === "string" ? body : JSON.stringify(body),
-      });
-
-    // `Origin` is a forbidden header name to fetch(), which is running in a
-    // renderer here — it will not send one however it is asked. A browser is
-    // imitated at the socket instead.
-    const raw = (route, headers = {}, method = "GET", body = null) =>
-      new Promise((resolve, reject) => {
-        const request = require("http").request(
-          { host: "127.0.0.1", port: bridge.port, path: route, method, headers },
-          (response) => {
-            response.resume();
-            response.on("end", () => resolve(response));
-          },
-        );
-        request.on("error", reject);
-        if (body) request.write(body);
-        request.end();
       });
 
     const authorizationNotification = () =>
@@ -247,7 +231,7 @@ describe("lumine-mcp", () => {
     });
 
     it("answers the health check without a token", async () => {
-      const response = await fetch(`${base}/health`);
+      const response = await requestLoopback(`${base}/health`);
       assert.equal(response.ok, true);
       const data = await response.json();
       assert.equal(data.status, "ok");
@@ -255,12 +239,12 @@ describe("lumine-mcp", () => {
 
     describe("access control", () => {
       it("refuses a request with no token", async () => {
-        const response = await fetch(`${base}/tools`);
+        const response = await requestLoopback(`${base}/tools`);
         assert.equal(response.status, 401);
       });
 
       it("refuses a request with the wrong token", async () => {
-        const response = await fetch(`${base}/tools`, {
+        const response = await requestLoopback(`${base}/tools`, {
           headers: { Authorization: `Bearer ${"0".repeat(bridge.token.length)}` },
         });
         assert.equal(response.status, 401);
@@ -269,7 +253,7 @@ describe("lumine-mcp", () => {
       // A token of a different length must not be distinguishable from a
       // wrong one of the right length, and neither may throw.
       it("refuses a token of the wrong length", async () => {
-        const response = await fetch(`${base}/tools`, {
+        const response = await requestLoopback(`${base}/tools`, {
           headers: { Authorization: "Bearer short" },
         });
         assert.equal(response.status, 401);
@@ -278,31 +262,34 @@ describe("lumine-mcp", () => {
       // The loopback interface is reachable from every page the user visits,
       // so an Origin header is the tell that this is a browser and not a host.
       it("refuses anything carrying an Origin, token or not", async () => {
-        for (const headers of [{ Origin: "https://evil.example" }, { ...auth, Origin: "null" }]) {
-          assert.equal((await raw("/health", headers)).statusCode, 403);
+        for (const headers of [
+          { Origin: "https://evil.example" },
+          { ...auth, Origin: "null" },
+          { ...auth, Origin: "lumine-app://editor" },
+        ]) {
+          assert.equal((await fetchBridge("/health", { headers })).status, 403);
         }
       });
 
       it("offers no CORS headers to a browser that tries anyway", async () => {
-        const response = await raw("/health");
-        assert.equal(response.headers["access-control-allow-origin"], undefined);
+        const response = await fetchBridge("/health");
+        assert.equal(response.headers.has("access-control-allow-origin"), false);
       });
 
       it("refuses browser origins before offering authorization", async () => {
-        const response = await raw(
-          "/authorize",
-          { Origin: "https://evil.example", "Content-Type": "application/json" },
-          "POST",
-          JSON.stringify({ clientName: "Browser" }),
-        );
-        assert.equal(response.statusCode, 403);
+        const response = await fetchBridge("/authorize", {
+          headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+          method: "POST",
+          body: JSON.stringify({ clientName: "Browser" }),
+        });
+        assert.equal(response.status, 403);
         assert.equal(authorizationNotification(), undefined);
       });
     });
 
     describe("authorization", () => {
       const authorize = (clientName = "Spec client") =>
-        fetch(`${base}/authorize`, {
+        requestLoopback(`${base}/authorize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ clientName }),
@@ -353,7 +340,7 @@ describe("lumine-mcp", () => {
 
       it("withdraws the prompt when the requesting client disconnects", async () => {
         const controller = new AbortController();
-        const pending = fetch(`${base}/authorize`, {
+        const pending = requestLoopback(`${base}/authorize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ clientName: "Gone client" }),
@@ -392,7 +379,7 @@ describe("lumine-mcp", () => {
       });
 
       it("rejects malformed authorization JSON without showing a prompt", async () => {
-        const response = await fetch(`${base}/authorize`, {
+        const response = await requestLoopback(`${base}/authorize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{nope",
@@ -403,7 +390,7 @@ describe("lumine-mcp", () => {
       });
 
       it("rejects an oversized authorization request without showing a prompt", async () => {
-        const response = await fetch(`${base}/authorize`, {
+        const response = await requestLoopback(`${base}/authorize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ clientName: "x".repeat(5000) }),
@@ -480,7 +467,7 @@ describe("lumine-mcp", () => {
       });
 
       it("refuses a request naming a session it does not know", async () => {
-        const response = await fetch(`${base}/mcp`, {
+        const response = await requestLoopback(`${base}/mcp`, {
           method: "POST",
           headers: {
             ...auth,
@@ -507,9 +494,12 @@ describe("lumine-mcp", () => {
       it("forgets a session that is terminated, and says so afterwards", async () => {
         const session = await openSession();
         const headers = { ...auth, "Mcp-Session-Id": session };
-        assert.equal((await fetch(`${base}/mcp`, { method: "DELETE", headers })).status, 204);
+        assert.equal(
+          (await requestLoopback(`${base}/mcp`, { method: "DELETE", headers })).status,
+          204,
+        );
 
-        const response = await fetch(`${base}/mcp`, {
+        const response = await requestLoopback(`${base}/mcp`, {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }),
@@ -526,7 +516,7 @@ describe("lumine-mcp", () => {
       });
 
       it("refuses an MCP-Protocol-Version it does not speak", async () => {
-        const response = await fetch(`${base}/mcp`, {
+        const response = await requestLoopback(`${base}/mcp`, {
           method: "POST",
           headers: {
             ...auth,
@@ -588,7 +578,7 @@ describe("lumine-mcp", () => {
         });
 
         it("refuses to open one for a session it does not know", async () => {
-          const response = await fetch(`${base}/mcp`, {
+          const response = await requestLoopback(`${base}/mcp`, {
             headers: { ...auth, Accept: "text/event-stream", "Mcp-Session-Id": "nope" },
           });
           assert.equal(response.status, 404);
@@ -609,7 +599,7 @@ describe("lumine-mcp", () => {
       assert.equal(init.result.serverInfo.name, "lumine-mcp");
       assert.equal(init.result.protocolVersion, "2025-11-25");
 
-      const callResponse = await fetch(`${base}/mcp`, {
+      const callResponse = await requestLoopback(`${base}/mcp`, {
         method: "POST",
         headers: { ...auth, "Content-Type": "application/json", "Mcp-Session-Id": session },
         body: JSON.stringify({
@@ -650,7 +640,7 @@ describe("lumine-mcp", () => {
     describe("request-scoped observation", () => {
       let session;
       const rpc = (body, signal, targetSession = session) =>
-        fetch(`${base}/mcp`, {
+        requestLoopback(`${base}/mcp`, {
           method: "POST",
           signal,
           headers: { ...auth, "Content-Type": "application/json", "Mcp-Session-Id": targetSession },
@@ -793,7 +783,7 @@ describe("lumine-mcp", () => {
         const context = registerWait();
         const pendingCall = rpc(waitCall(2));
         await conditionPromise(() => context());
-        const response = await fetch(`${base}/mcp`, {
+        const response = await requestLoopback(`${base}/mcp`, {
           method: "DELETE",
           headers: { ...auth, "Mcp-Session-Id": session },
         });
@@ -836,7 +826,7 @@ describe("lumine-mcp", () => {
       const overHttp = async (message) => {
         const headers = { ...auth, "Content-Type": "application/json" };
         if (httpSession) headers["Mcp-Session-Id"] = httpSession;
-        const response = await fetch(`${base}/mcp`, {
+        const response = await requestLoopback(`${base}/mcp`, {
           method: "POST",
           headers,
           body: JSON.stringify(message),
